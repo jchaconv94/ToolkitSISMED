@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Download, Loader2, PackageCheck, PackageMinus, PackagePlus, PackageX, PenLine, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, Download, Loader2, Package, PackageCheck, PackageMinus, PackagePlus, PackageX, PenLine, RefreshCw } from "lucide-react";
 import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
 import { EmptyState, KpiCard, KpiStrip, StatusChip, TableSearch, UnderlineTabs, toneDotClass, useTableSort, type Tone } from "./ui/kit";
 import { CustomSelect } from "./ui/CustomSelect";
@@ -320,6 +320,8 @@ export const GuidesReviewDetail: React.FC<{
   onNote: (keys: string[], text: string) => void;
   suggestions: string[];
   onExport?: (item: ReviewItem) => Promise<void>;
+  /** Excel de stock del establecimiento: el saldo de su ICI del mes, consolidado y por lote. */
+  onExportStock?: (item: ReviewItem) => Promise<void>;
   /**
    * Reporte de guías de salida detallado por lote (las columnas del «Reporte de Guías» del Toolkit
    * de escritorio), con las líneas que muestra la pestaña: su búsqueda y su orden.
@@ -332,7 +334,7 @@ export const GuidesReviewDetail: React.FC<{
   guideDetailsOutdated?: "folder" | "files" | null;
   onRereadWarehouse?: () => Promise<void>;
   onChangeSources?: () => void;
-}> = ({ items, index, onIndex, onClose, productName, monthLabel, isDesktop, lines, notes, onNote, suggestions, onExport, onExportGuides, guideDetailsOutdated, onRereadWarehouse, onChangeSources }) => {
+}> = ({ items, index, onIndex, onClose, productName, monthLabel, isDesktop, lines, notes, onNote, suggestions, onExport, onExportStock, onExportGuides, guideDetailsOutdated, onRereadWarehouse, onChangeSources }) => {
   const item = items[index];
   const site = item.site;
   const noIci = !site.iciCode;
@@ -342,6 +344,7 @@ export const GuidesReviewDetail: React.FC<{
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize("revision-guias-detalle", 10);
   const [exporting, setExporting] = useState(false);
+  const [exportingStock, setExportingStock] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState("");
   /** Producto abierto (su posición en la lista de la tabla), o null para ver la lista. */
@@ -576,6 +579,15 @@ export const GuidesReviewDetail: React.FC<{
       setExportingGuides(false);
     }
   };
+  const exportStock = async () => {
+    if (!onExportStock) return;
+    setExportingStock(true);
+    try {
+      await onExportStock(item);
+    } finally {
+      setExportingStock(false);
+    }
+  };
   const exportExcel = async () => {
     if (!onExport) return;
     setExporting(true);
@@ -631,12 +643,29 @@ export const GuidesReviewDetail: React.FC<{
         <button type="button" onClick={() => setGuideAt(null)} className={dialogSecondaryButton}>Volver a las guías</button>
       ) : (
         <>
-          <button type="button" onClick={onClose} className={dialogSecondaryButton}>Cerrar</button>
-          {onExport && (
-            <button type="button" onClick={() => void exportExcel()} disabled={exporting} className={dialogPrimaryButton}>
-              <Download className="h-4 w-4" />
-              {exporting ? "Preparando..." : "Excel del establecimiento"}
-            </button>
+          {/* En el teléfono la ventana se cierra con la X de arriba: tres botones no entraban. */}
+          <button type="button" onClick={onClose} className={`${dialogSecondaryButton} ${onExportStock ? "hidden md:block" : ""}`}>Cerrar</button>
+          {(onExportStock || onExport) && (
+            <div className="flex min-w-0 flex-1 items-center gap-2 md:ml-auto md:flex-none">
+              {onExportStock && (
+                <button
+                  type="button"
+                  onClick={() => void exportStock()}
+                  disabled={exportingStock || noIci}
+                  title={noIci ? `Falta importar su ICI de ${monthLabel.toLowerCase()}: sin él no se sabe su stock` : "Saldo de su ICI del mes: consolidado por producto y detallado por lote"}
+                  className={`${dialogSecondaryButton} flex items-center gap-2`}
+                >
+                  {exportingStock ? <Loader2 className="h-4 w-4 animate-spin" /> : <Package className="h-4 w-4 text-teal-600" />}
+                  <span className="md:hidden">Stock</span><span className="hidden md:inline">Excel de stock</span>
+                </button>
+              )}
+              {onExport && (
+                <button type="button" onClick={() => void exportExcel()} disabled={exporting} className={dialogPrimaryButton}>
+                  <Download className="h-4 w-4" />
+                  {exporting ? "Preparando..." : "Excel del establecimiento"}
+                </button>
+              )}
+            </div>
           )}
         </>
       )}

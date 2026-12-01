@@ -6,7 +6,7 @@
  */
 import ExcelJS from "exceljs";
 import { addTableSheet, excelDate } from "./excelCells";
-import { GUIDE_STATE_LABEL, GUIDE_STATE_ORDER, guideStateOf, type GuideLine, type GuideSummary, type ReviewLot, type ReviewSite } from "./guidesReview";
+import { GUIDE_STATE_LABEL, GUIDE_STATE_ORDER, guideStateOf, stockByProduct, type GuideLine, type GuideSummary, type ReviewLot, type ReviewSite, type StockLot } from "./guidesReview";
 import { noteKey, type ReviewNotes } from "./guidesReviewNotes";
 import { formatNumber } from "./numberFormat";
 
@@ -241,6 +241,111 @@ export const buildGuideReportWorkbook = (input: GuideReportInput): ExcelJS.Workb
   ]));
   return workbook;
 };
+
+/**
+ * Stock de los establecimientos (2026-12-01, pedido del usuario): el saldo final que cada uno
+ * declaró en su ICI del mes (`STOCK_FIN` del TFORMDET del SISMED del ICI).
+ * - **Consolidado**: una fila por producto (código SISMED, descripción y stock, la suma de sus
+ *   lotes y farmacias).
+ * - **Detallado**: una fila por lote, con la farmacia, el vencimiento, el registro sanitario, el
+ *   tipo de suministro, el financiamiento y el precio.
+ * Con un solo establecimiento (el botón de su ventana) las hojas no llevan las columnas del
+ * establecimiento; con todos, sí, y los que no tienen ICI del mes van en su propia hoja.
+ */
+export interface StockExportSite {
+  code: string;
+  name: string;
+  microred: string;
+  /** Lotes con saldo del establecimiento en el mes (`null`: no tiene ICI del mes). */
+  lots: StockLot[] | null;
+}
+
+export interface StockExportInput {
+  warehouseName: string;
+  warehouseCode: string;
+  monthLabel: string;
+  generatedAt: Date;
+  sites: StockExportSite[];
+  productName: (code: string) => string;
+  /** Nombre de una farmacia o puesto por su código (`06502F02`), si está en el registro. */
+  pharmacyName?: (code: string) => string;
+}
+
+const byText = (a: string, b: string) => a.localeCompare(b, "es", { sensitivity: "base" });
+
+export const buildStockWorkbook = (input: StockExportInput): ExcelJS.Workbook => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.created = input.generatedAt;
+  const single = input.sites.length === 1;
+  const withStock = input.sites.filter((s) => s.lots);
+  const when = input.generatedAt.toLocaleString("es-PE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  const subtitle = `Saldo final del ICI de ${input.monthLabel.toLowerCase()} (SISMED del ICI) · ${input.warehouseName} (${input.warehouseCode}) · generado el ${when}`;
+  const title = single ? `Stock de ${input.sites[0].name}` : `Stock de los establecimientos · ${withStock.length} con ICI de ${input.monthLabel.toLowerCase()}`;
+  const siteColumns = single ? [] : [
+    { header: "Código EESS", width: 11, center: true },
+    { header: "Establecimiento", width: 30 },
+    { header: "Microred", width: 22 },
+  ];
+  const siteValues = (s: StockExportSite) => (single ? [] : [s.code, s.name, s.microred]);
+  const name = (code: string) => input.productName(code) || code;
+
+  addTableSheet(workbook, "Consolidado", title, subtitle, [
+    ...siteColumns,
+    { header: "Código SISMED", width: 12, center: true },
+    { header: "Descripción", width: 56 },
+    { header: "Stock actual", width: 13, quantity: true, center: true },
+  ], withStock.flatMap((s) => stockByProduct(s.lots!)
+    .sort((a, b) => byText(name(a.product), name(b.product)))
+    .map((r) => [...siteValues(s), r.product, name(r.product), r.stock])));
+
+  const pharmacies = new Set(withStock.flatMap((s) => s.lots!.map((l) => l.pharmacy)));
+  const pharmacyColumns = single && pharmacies.size <= 1 ? [] : [
+    { header: "Cód. farmacia", width: 12, center: true },
+    { header: "Farmacia", width: 26 },
+  ];
+  addTableSheet(workbook, "Detallado", title, subtitle, [
+    ...siteColumns,
+    ...pharmacyColumns,
+    { header: "Código SISMED", width: 12, center: true },
+    { header: "Descripción", width: 50 },
+    { header: "Lote", width: 16, center: true },
+    { header: "Vencimiento", width: 12, numFmt: "dd/mm/yyyy", center: true },
+    { header: "Reg. sanitario", width: 15, center: true },
+    { header: "Tipo de suministro", width: 12, center: true },
+    { header: "Financiamiento", width: 13, center: true },
+    { header: "Precio (S/)", width: 11, numFmt: "#,##0.00", center: true },
+    { header: "Stock", width: 11, quantity: true, center: true },
+  ], withStock.flatMap((s) => [...s.lots!]
+    // Por farmacia y producto, y sus lotes del que vence primero (los sin vencimiento al final).
+    .sort((a, b) => byText(a.pharmacy, b.pharmacy) || byText(name(a.product), name(b.product)) || byText(a.expiry || "9999", b.expiry || "9999") || byText(a.lot, b.lot))
+    .map((l) => [
+      ...siteValues(s),
+      ...(pharmacyColumns.length ? [l.pharmacy, input.pharmacyName?.(l.pharmacy) ?? ""] : []),
+      l.product,
+      name(l.product),
+      l.lot,
+      /^\d{4}-\d{2}-\d{2}$/.test(l.expiry) ? dateOf(l.expiry) : l.expiry,
+      l.regSan,
+      l.supply,
+      l.funding,
+      l.price || "",
+      l.stock,
+    ])));
+
+  const missing = input.sites.filter((s) => !s.lots);
+  if (!single && missing.length) {
+    addTableSheet(workbook, "Sin ICI del mes", `Sin ICI de ${input.monthLabel.toLowerCase()}: no tienen stock en este archivo`, subtitle, [
+      { header: "Código EESS", width: 11, center: true },
+      { header: "Establecimiento", width: 34 },
+      { header: "Microred", width: 24 },
+    ], missing.map((s) => [s.code, s.name, s.microred]));
+  }
+  return workbook;
+};
+
+/** «Stock_030S05_2026-11.xlsx» o con el establecimiento, sin tildes. */
+export const stockFileName = (warehouseCode: string, month: string, site?: string) =>
+  guidesReviewFileName(warehouseCode, month, site).replace(/^Revision_guias_/, "Stock_");
 
 /** «Guias_salida_030S05_2026-10_06517_P_S_Panama.xlsx» (por guía) o «Guias_salida_lotes_…» (detallado). */
 export const guideReportFileName = (warehouseCode: string, month: string, site: string, detailed = true) =>
