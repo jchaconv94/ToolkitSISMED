@@ -102,6 +102,37 @@ export interface IciData {
    * leído antes de ese día (una copia guardada) o si el TFORMDET no trae `STOCK_FIN`.
    */
   stock?: Map<string, StockLot[]>;
+  /**
+   * Recetas de cada farmacia en cada mes, por `mes|CODIGO_PRE` (`TFORMATO`), para la fila «Nro.
+   * Recetas» del ICI en PDF (2026-12-01). Falta si el SISMED del ICI no trae TFORMATO.DBF o en lo
+   * leído antes de ese día.
+   */
+  prescriptions?: Map<string, IciPrescriptions>;
+}
+
+/**
+ * Recetas del mes por columna de consumo del ICI (los campos del TFORMDET), sumadas de todos
+ * los tipos de suministro de TFORMATO. No son recetas médicas distintas sino dispensaciones
+ * (docs/ICI_SISMED.md §3.1). Defensa nacional (`REC_DN`) el SISMED nunca la calcula.
+ */
+export type IciPrescriptions = Partial<Record<"VENTA" | "SIS" | "INTERSAN" | "EXO" | "SOAT" | "CREDHOSP" | "OTR_CONV", number>>;
+
+const PRESCRIPTION_FIELDS: ReadonlyArray<[string, keyof IciPrescriptions]> = [
+  ["REC_VTAS", "VENTA"],
+  ["REC_SIS", "SIS"],
+  ["REC_INTS", "INTERSAN"],
+  ["REC_EXO", "EXO"],
+  ["REC_SOAT", "SOAT"],
+  ["REC_CREHOS", "CREDHOSP"],
+  ["REC_OTRCON", "OTR_CONV"],
+];
+
+/** Descripción y unidad de consumo de un producto, como las muestra el ICI del SISMED. */
+export interface IciProduct {
+  /** «ACICLOVIR - 200 mg» (`MEDNOM` y `MEDCNC`). */
+  description: string;
+  /** Unidad de consumo (`MEDFF`): «TABLET», «INYECT»… El ICI del SISMED muestra las cuatro primeras letras. */
+  unit: string;
 }
 
 /** Un lote con saldo al cierre del mes en una farmacia, tal como lo declara su ICI (TFORMDET). */
@@ -444,8 +475,25 @@ export const readStock = (tformdet: DbfTable, months: Set<string>): Map<string, 
   return stock;
 };
 
-/** Ingreso + reingreso de cada establecimiento por mes, producto y lote, del TFORMDET. */
-export const readIci = (tformdet: DbfTable): IciData => {
+/** Recetas por `mes|CODIGO_PRE` de TFORMATO (una fila por farmacia, mes y tipo de suministro). */
+export const readPrescriptions = (tformato: DbfTable): Map<string, IciPrescriptions> => {
+  const prescriptions = new Map<string, IciPrescriptions>();
+  const fields = PRESCRIPTION_FIELDS.filter(([field]) => dbfField(tformato, field));
+  if (!fields.length || !dbfField(tformato, "CODIGO_PRE") || !dbfField(tformato, "ANNOMES")) return prescriptions;
+  for (const r of dbfRecords(tformato, ["CODIGO_PRE", "ANNOMES", ...fields.map(([field]) => field)])) {
+    const key = `${text(r.ANNOMES)}|${text(r.CODIGO_PRE)}`;
+    const counts = prescriptions.get(key) ?? {};
+    for (const [field, column] of fields) {
+      const value = num(r[field]);
+      if (value) counts[column] = (counts[column] ?? 0) + value;
+    }
+    prescriptions.set(key, counts);
+  }
+  return prescriptions;
+};
+
+/** Ingreso + reingreso de cada establecimiento por mes, producto y lote, del TFORMDET (y las recetas de TFORMATO, si está). */
+export const readIci = (tformdet: DbfTable, tformato?: DbfTable | null): IciData => {
   const codes = new Map<string, Set<string>>();
   const received = new Map<string, Map<string, Map<string, number>>>();
   for (const r of dbfRecords(tformdet, ["CODIGO_PRE", "ANNOMES", "CODIGO_MED", "MEDLOTE", "INGRE", "REINGRE"] as const)) {
@@ -463,7 +511,9 @@ export const readIci = (tformdet: DbfTable): IciData => {
     site.get(code)!.set(key, (site.get(code)!.get(key) ?? 0) + q);
   }
   const months = [...codes.keys()].sort(byMonthDesc);
-  return { months, codes, received, stock: readStock(tformdet, new Set(months.slice(0, STOCK_MONTHS))) };
+  const ici: IciData = { months, codes, received, stock: readStock(tformdet, new Set(months.slice(0, STOCK_MONTHS))) };
+  if (tformato) ici.prescriptions = readPrescriptions(tformato);
+  return ici;
 };
 
 /**
@@ -502,6 +552,16 @@ export const readProducts = (mproducto: DbfTable): Map<string, string> => {
     names.set(text(r.MEDCOD), parts.join(" - "));
   }
   return names;
+};
+
+/** Descripción («ACICLOVIR - 200 mg») y unidad de consumo de cada producto, para el ICI en PDF. */
+export const readCatalog = (mproducto: DbfTable): Map<string, IciProduct> => {
+  const catalog = new Map<string, IciProduct>();
+  const fields = (["MEDNOM", "MEDCNC", "MEDFF"] as const).filter((f) => dbfField(mproducto, f));
+  for (const r of dbfRecords(mproducto, ["MEDCOD", ...fields])) {
+    catalog.set(text(r.MEDCOD), { description: [r.MEDNOM, r.MEDCNC].map(text).filter(Boolean).join(" - "), unit: text(r.MEDFF) });
+  }
+  return catalog;
 };
 
 /** Nombre y tipo de cada almacén o establecimiento del catálogo del SISMED. */

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Download, Loader2, PackageCheck, PackageMinus, PackagePlus, PackageX, PenLine, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, FileSpreadsheet, FileText, Loader2, PackageCheck, PackageMinus, PackagePlus, PackageX, PenLine, RefreshCw } from "lucide-react";
 import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
 import { EmptyState, KpiCard, KpiStrip, StatusChip, TableSearch, UnderlineTabs, toneDotClass, useTableSort, type Tone } from "./ui/kit";
 import { CustomSelect } from "./ui/CustomSelect";
@@ -321,11 +321,8 @@ export const GuidesReviewDetail: React.FC<{
   suggestions: string[];
   /** El Excel del establecimiento: revisión, guías del almacén y stock de su ICI del mes. */
   onExport?: (item: ReviewItem) => Promise<void>;
-  /**
-   * Reporte de guías de salida detallado por lote (las columnas del «Reporte de Guías» del Toolkit
-   * de escritorio), con las líneas que muestra la pestaña: su búsqueda y su orden.
-   */
-  onExportGuides?: (item: ReviewItem, lines: GuideLine[], guides?: GuideSummary[]) => Promise<void>;
+  /** Su ICI del mes en PDF, como el que descarga el SISMED. */
+  onExportPdf?: (item: ReviewItem) => Promise<void>;
   /**
    * Lo leído del almacén es de antes del 2026-11-06 y no trae la referencia ni el valor de las
    * guías: «folder» se arregla volviendo a leer la carpeta, «files» subiendo otra vez los archivos.
@@ -333,7 +330,7 @@ export const GuidesReviewDetail: React.FC<{
   guideDetailsOutdated?: "folder" | "files" | null;
   onRereadWarehouse?: () => Promise<void>;
   onChangeSources?: () => void;
-}> = ({ items, index, onIndex, onClose, productName, monthLabel, isDesktop, lines, notes, onNote, suggestions, onExport, onExportGuides, guideDetailsOutdated, onRereadWarehouse, onChangeSources }) => {
+}> = ({ items, index, onIndex, onClose, productName, monthLabel, isDesktop, lines, notes, onNote, suggestions, onExport, onExportPdf, guideDetailsOutdated, onRereadWarehouse, onChangeSources }) => {
   const item = items[index];
   const site = item.site;
   const noIci = !site.iciCode;
@@ -566,15 +563,14 @@ export const GuidesReviewDetail: React.FC<{
     </div>
   ) : null;
 
-  const [exportingGuides, setExportingGuides] = useState(false);
-  const exportGuides = async () => {
-    if (!onExportGuides || exportingGuides) return;
-    setExportingGuides(true);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const exportPdf = async () => {
+    if (!onExportPdf) return;
+    setExportingPdf(true);
     try {
-      if (byGuide) await onExportGuides(item, lines, summarySort.sorted);
-      else await onExportGuides(item, guideSort.sorted);
+      await onExportPdf(item);
     } finally {
-      setExportingGuides(false);
+      setExportingPdf(false);
     }
   };
   const exportExcel = async () => {
@@ -632,18 +628,35 @@ export const GuidesReviewDetail: React.FC<{
         <button type="button" onClick={() => setGuideAt(null)} className={dialogSecondaryButton}>Volver a las guías</button>
       ) : (
         <>
-          <button type="button" onClick={onClose} className={dialogSecondaryButton}>Cerrar</button>
-          {onExport && (
-            <button
-              type="button"
-              onClick={() => void exportExcel()}
-              disabled={exporting}
-              title="Revisión, guías del almacén y stock de su ICI del mes, en un solo archivo"
-              className={`${dialogPrimaryButton} min-w-0 flex-1 md:ml-auto md:flex-none`}
-            >
-              {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-              {exporting ? "Preparando…" : "Descargar Excel"}
-            </button>
+          {/* En el teléfono la ventana se cierra con la X de arriba: tres botones no entran. */}
+          <button type="button" onClick={onClose} className={`${dialogSecondaryButton} ${onExport && onExportPdf ? "hidden md:block" : ""}`}>Cerrar</button>
+          {(onExport || onExportPdf) && (
+            <div className="flex min-w-0 flex-1 gap-2 md:ml-auto md:flex-none">
+              {onExportPdf && (
+                <button
+                  type="button"
+                  onClick={() => void exportPdf()}
+                  disabled={exportingPdf || noIci}
+                  title={noIci ? `Falta importar su ICI de ${monthLabel.toLowerCase()}` : `Su ICI de ${monthLabel.toLowerCase()} en PDF, como el que descarga el SISMED`}
+                  className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 md:flex-none md:px-5"
+                >
+                  {exportingPdf ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-teal-600" /> : <FileText className="h-4 w-4 shrink-0 text-teal-600" />}
+                  <span className="truncate">{exportingPdf ? "Preparando…" : "ICI en PDF"}</span>
+                </button>
+              )}
+              {onExport && (
+                <button
+                  type="button"
+                  onClick={() => void exportExcel()}
+                  disabled={exporting}
+                  title="Revisión, guías del almacén y stock de su ICI del mes, en un solo archivo"
+                  className={`${dialogPrimaryButton} min-w-0 px-4 md:px-5`}
+                >
+                  {exporting ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : <FileSpreadsheet className="h-4 w-4 shrink-0" />}
+                  <span className="truncate">{exporting ? "Preparando…" : <><span className="sm:hidden">Excel revisión</span><span className="hidden sm:inline">Excel de la revisión</span></>}</span>
+                </button>
+              )}
+            </div>
           )}
         </>
       )}
@@ -944,19 +957,6 @@ export const GuidesReviewDetail: React.FC<{
                   containerClassName={isDesktop ? "w-64 shrink-0" : "w-[124px] shrink-0"}
                   menuMinWidth={220}
                 />
-                {onExportGuides && guideTotal > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void exportGuides()}
-                    disabled={exportingGuides}
-                    aria-label="Descargar en Excel lo que se ve"
-                    title="Descargar en Excel lo que se ve"
-                    className="flex h-10 shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-bold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60"
-                  >
-                    {exportingGuides ? <Loader2 className="h-4 w-4 animate-spin text-teal-600" /> : <Download className="h-4 w-4 text-teal-600" />}
-                    <span className="hidden sm:inline">Excel</span>
-                  </button>
-                )}
               </div>
               {guideTotal === 0 ? (
                 <div className="rounded-2xl border border-slate-200 bg-white">

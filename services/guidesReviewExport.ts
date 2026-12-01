@@ -222,71 +222,6 @@ export const buildGuidesReviewWorkbook = (input: GuidesReviewExportInput): Excel
 };
 
 /**
- * Reporte de guías de salida de un establecimiento (2026-11-06, pedido del usuario), como el
- * «Reporte de Guías» del Toolkit de escritorio (`toolskit/guia_report.py`), con las guías vigentes
- * del mes que muestra la ventana del establecimiento:
- * - **detallado por lotes** (`lines`): FECHA REGISTRO, GUIA, COD EESS, EESS, COD MED, MEDICAMENTO,
- *   LOTE, CANTIDAD, MOVREFE;
- * - **por guía** (`guides`): FECHA REGISTRO, GUIA, COD EESS, EESS, TOTAL, MOVREFE.
- */
-export interface GuideReportInput {
-  warehouseName: string;
-  warehouseCode: string;
-  monthLabel: string;
-  generatedAt: Date;
-  siteCode: string;
-  siteName: string;
-  lines: GuideLine[];
-  /** Con las guías, el reporte va por guía en vez de detallado por lotes. */
-  guides?: GuideSummary[];
-  productName: (code: string) => string;
-}
-
-export const buildGuideReportWorkbook = (input: GuideReportInput): ExcelJS.Workbook => {
-  const workbook = new ExcelJS.Workbook();
-  workbook.created = input.generatedAt;
-  const when = input.generatedAt.toLocaleString("es-PE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  const count = input.guides ? input.guides.length : new Set(input.lines.map((l) => l.guide)).size;
-  const how = input.guides ? "por guía" : "detallado por lotes";
-  const subtitle = `${input.warehouseName} (${input.warehouseCode}) · ${input.monthLabel} · ${count} ${count === 1 ? "guía vigente" : "guías vigentes"}, ${how} · generado el ${when}`;
-  const title = `Guías de salida · ${input.siteName}`;
-  if (input.guides) {
-    addTableSheet(workbook, "Guías de salida", title, subtitle, [
-      { header: "Fecha registro", width: 12, numFmt: "dd/mm/yyyy", center: true },
-      { header: "Guía", width: 11, center: true },
-      { header: "Código EESS", width: 11, center: true },
-      { header: "Establecimiento", width: 30 },
-      { header: "Productos", width: 10, quantity: true, center: true },
-      { header: "Total (S/)", width: 13, numFmt: "#,##0.00", center: true },
-      { header: "Referencia", width: 34 },
-    ], input.guides.map((g) => [dateOf(g.date), g.guide, input.siteCode, input.siteName, g.products, g.total ?? "", g.reference]));
-    return workbook;
-  }
-  addTableSheet(workbook, "Guías de salida", title, subtitle, [
-    { header: "Fecha registro", width: 12, numFmt: "dd/mm/yyyy", center: true },
-    { header: "Guía", width: 11, center: true },
-    { header: "Código EESS", width: 11, center: true },
-    { header: "Establecimiento", width: 30 },
-    { header: "Código producto", width: 11, center: true },
-    { header: "Medicamento", width: 50 },
-    { header: "Lote", width: 16, center: true },
-    { header: "Cantidad", width: 10, quantity: true, center: true },
-    { header: "Referencia", width: 34 },
-  ], input.lines.map((l) => [
-    dateOf(l.date),
-    l.guide,
-    l.destination,
-    input.siteName,
-    l.product,
-    input.productName(l.product),
-    l.lot,
-    l.quantity,
-    l.reference ?? "",
-  ]));
-  return workbook;
-};
-
-/**
  * Stock de los establecimientos (2026-12-01, pedido del usuario): el saldo final que cada uno
  * declaró en su ICI del mes (`STOCK_FIN` del TFORMDET del SISMED del ICI).
  * - **Stock consolidado**: una fila por producto (código SISMED, descripción y stock, la suma de sus
@@ -432,10 +367,6 @@ const addValuedGuidesSheet = (workbook: ExcelJS.Workbook, monthLabel: string, si
     sheet.addRow([]).getCell(1).value = "Algunas guías no traen su valor: vuelva a leer el SISMED del almacén.";
   }
 };
-
-/** «Guias_salida_030S05_2026-10_06517_P_S_Panama.xlsx» (por guía) o «Guias_salida_lotes_…» (detallado). */
-export const guideReportFileName = (warehouseCode: string, month: string, site: string, detailed = true) =>
-  guidesReviewFileName(warehouseCode, month, site).replace(/^Revision_guias_/, detailed ? "Guias_salida_lotes_" : "Guias_salida_");
 
 /** «Revision_guias_030S05_2026-09.xlsx» o con el establecimiento, sin tildes. */
 export const guidesReviewFileName = (warehouseCode: string, month: string, site?: string) => {
