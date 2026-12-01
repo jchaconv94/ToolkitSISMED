@@ -1,0 +1,18 @@
+# Archivos binarios: git nunca los trata como texto (sin conversión de fin de línea ni diff).
+# Las fuentes NotoSans llegaron dañadas el 2026-08-02 (cada byte no válido como UTF-8 cambiado
+# por U+FFFD), probablemente al subir el proyecto como texto; ver AGENTS.md §8 («Acentos»).
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.xlsx binary
+*.xls binary
+*.zip binary
+*.dbf binary

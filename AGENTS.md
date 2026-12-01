@@ -267,7 +267,7 @@ justamente porque cuando estaba repetida solo se actualizó uno.
 - **Nunca el ícono de estrellas/destellos (`Sparkles` de lucide)** (pedido del usuario, 2026-10-05). No usarlo en ningún título, botón ni aviso.
 - **Nunca la «u» de unidades** (pedido del usuario, 2026-10-17: «esa u en Excel quítalo rotundamente»). En el Excel la cantidad va como número en su celda, sin sufijo, y el encabezado dice qué es. En la app, si la cifra es stock se escribe «Stock 120»; si es otra cantidad (consumo, lo que se entrega, lo que falta), el número con su etiqueta («consumo 120», «faltan 40 por cubrir»).
 - **Letra:** Inter en todo; `font-sans` también es Inter (`tailwind.config.js`).
-- **Acentos:** cuidado con mojibake. `Catálogo`, `Código`, `Redistribución` deben renderizarse correctos en pantalla **y en PDF/Excel** (ver `services/pdfUnicodeFont.ts`).
+- **Acentos:** cuidado con mojibake. `Catálogo`, `Código`, `Redistribución` deben renderizarse correctos en pantalla **y en PDF/Excel** (ver `services/pdfUnicodeFont.ts`). Las fuentes NotoSans de `assets/fonts/` estuvieron **dañadas del 2026-08-02 al 2026-12-01** (subidas como texto: cada byte no válido como UTF-8 cambiado por U+FFFD) y todos los PDF caían a Helvetica sin aviso visible; se restauraron desde el commit `ca75313`. `.gitattributes` marca como binarios fuentes, imágenes, PDF, Excel y DBF, y `services/pdfUnicodeFont.test.ts` falla si una fuente vuelve a dañarse (comprueba cada tabla). Si se sube el proyecto desde otra herramienta, revisa que esa prueba siga en verde. NotoSans no trae «≥» ni «→»: en un PDF escríbelos con palabras.
 
 ### Qué reutilizar — mira aquí ANTES de escribir nada nuevo
 
