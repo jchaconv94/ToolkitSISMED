@@ -74,7 +74,13 @@ export const openDbf = (data: ArrayBuffer | Uint8Array): DbfTable => {
   }
   if (!fields.length) throw new DbfError("La tabla DBF no tiene campos.");
   const available = Math.floor((bytes.length - headerLength) / recordLength);
-  return { fields, recordCount: Math.max(0, Math.min(declared, available)), headerLength, recordLength, bytes };
+  let recordCount = Math.max(0, Math.min(declared, available));
+  // Con el SISMED (FoxPro) abierto, los registros recién agregados pueden estar en el archivo sin
+  // que la cabecera los cuente todavía: se leen si empiezan como un registro (vigente o borrado).
+  while (recordCount < available && (bytes[headerLength + recordCount * recordLength] === 0x20 || bytes[headerLength + recordCount * recordLength] === 0x2a)) {
+    recordCount++;
+  }
+  return { fields, recordCount, headerLength, recordLength, bytes };
 };
 
 export const dbfField = (table: DbfTable, name: string): DbfField | undefined => table.fields.find((f) => f.name === name.toUpperCase());

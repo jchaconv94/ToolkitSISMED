@@ -28,6 +28,22 @@ describe("openDbf", () => {
     expect(() => openDbf(new TextEncoder().encode("PK".padEnd(64, "x")))).toThrow(DbfError);
   });
 
+  it("lee los registros que el SISMED abierto agregó sin actualizar la cabecera", () => {
+    const bytes = buildDbf([["A", "C", 5]], [{ A: "uno" }, { A: "dos" }, { A: "tres" }]);
+    new DataView(bytes.buffer).setUint32(4, 1, true);
+    const t = openDbf(bytes);
+    expect(t.recordCount).toBe(3);
+    expect([...dbfRecords(t, ["A"])].map((r) => r.A)).toEqual(["uno", "dos", "tres"]);
+  });
+
+  it("no cuenta como registro lo que sigue al final de la tabla", () => {
+    const bytes = buildDbf([["A", "C", 5]], [{ A: "uno" }, { A: "dos" }]);
+    const padded = new Uint8Array(bytes.length + 12);
+    padded.set(bytes);
+    padded[bytes.length - 1] = 0x1a;
+    expect(openDbf(padded).recordCount).toBe(2);
+  });
+
   it("no pasa del final de un archivo cortado", () => {
     const bytes = buildDbf([["A", "C", 5]], [{ A: "uno" }, { A: "dos" }]);
     expect(openDbf(bytes.subarray(0, bytes.length - 4)).recordCount).toBe(1);
