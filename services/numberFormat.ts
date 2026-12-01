@@ -13,6 +13,14 @@ export const formatNumber = (value: number, maxDecimals = 0): string => {
   return `${value < 0 ? "-" : ""}${grouped}${trimmed ? `,${trimmed}` : ""}`;
 };
 
+/** Soles con dos decimales siempre: «S/ 1 234,50», «S/ 0,00», «-S/ 12,40». */
+export const formatSoles = (value: number): string => {
+  if (!Number.isFinite(value)) return "—";
+  const [whole, decimals] = Math.abs(value).toFixed(2).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return `${value < 0 && Number(`${whole}.${decimals}`) !== 0 ? "-" : ""}S/ ${grouped},${decimals}`;
+};
+
 /**
  * Número leído de una celda de Google Sheets, venga con punto o con coma decimal.
  *

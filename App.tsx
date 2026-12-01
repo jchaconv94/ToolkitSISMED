@@ -56,6 +56,7 @@ import { AssignedIpressStockModule } from './components/AssignedIpressStockModul
 import { AnalysisExclusionsModule } from './components/AnalysisExclusionsModule';
 import { AvailabilityModule } from './components/AvailabilityModule';
 import { GuidesReviewModule } from './components/GuidesReviewModule';
+import ImeModule from './components/ImeModule';
 import { ModuleHeaderProvider, type ModuleHeaderOverride } from './contexts/ModuleHeaderContext';
 import { APP_BASE, moduleForPath, pathForModule, pathForView, viewForLocation } from './services/appRoutes';
 
@@ -417,6 +418,7 @@ const AuthenticatedApp: React.FC = () => {
                                 {currentView === 'ANALYSIS_EXCLUSIONS' && <AnalysisExclusionsModule />}
                                 {currentView === 'AVAILABILITY' && <AvailabilityModule />}
                                 {currentView === 'GUIDES_REVIEW' && <GuidesReviewModule />}
+                                {currentView === 'PHARMACY_IME' && <ImeModule />}
                                 {currentView === 'REDISTRIBUTION' && <RedistributionModule />}
                                 {currentView === 'SIG_SEARCH' && <SheetSearchModule />}
                                 {currentView === 'IPRESS_STOCK' && <AssignedIpressStockModule />}

@@ -126,6 +126,7 @@ export type AppModule =
   | 'ANALYSIS_EXCLUSIONS'
   | 'AVAILABILITY'
   | 'GUIDES_REVIEW'
+  | 'PHARMACY_IME'
   | 'ADMIN_USERS'
   | 'ADMIN_ROLES'
   | 'ADMIN_FACILITIES'
@@ -144,6 +145,7 @@ export const AVAILABLE_MODULES: { id: AppModule; label: string; description: str
   { id: 'DASHBOARD', label: 'Análisis de Requerimiento', description: 'Vista principal y resumen de indicadores' },
   { id: 'ANALYSIS_EXCLUSIONS', label: 'Lista de Exclusiones', description: 'Medicamentos excluidos del análisis por establecimiento' },
   { id: 'AVAILABILITY', label: 'Disponibilidad', description: 'Disponibilidad de productos y de medicamentos esenciales (DME) por establecimiento, microred y UNGET' },
+  { id: 'PHARMACY_IME', label: 'IME de farmacia', description: 'Informe de Movimiento Económico de la farmacia: depósitos T6, saldos del 90 % y 10 % y reembolso SIS' },
   { id: 'GUIDES_REVIEW', label: 'Revisión de guías', description: 'Lo que el almacén envió a cada establecimiento frente a lo que ingresó en su ICI, por producto y lote' },
   { id: 'ANALYSIS', label: 'Análisis Inteligente', description: 'Módulo de análisis de requerimientos' },
   { id: 'SIG_SEARCH', label: 'Consulta Stock', description: 'Buscador de stock SIG' },
