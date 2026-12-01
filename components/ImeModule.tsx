@@ -1,35 +1,63 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import {
-  AlertTriangle, Banknote, ChevronRight, ClipboardList, FileDown, FileSpreadsheet, MoreHorizontal, PencilLine, Upload,
+  AlertTriangle, Banknote, ChevronRight, ClipboardList, FileWarning, Loader2, MoreHorizontal, PencilLine, Upload,
 } from "lucide-react";
-import { imeMonth, periodLabel, totalDebt, type ImeResult } from "../services/imeCalc";
-import { IME_MOCK_MONTHS, IME_MOCK_SITES, imeMockHistory, type ImeMockMonth, type ImeStatus } from "../services/imeMock";
+import { useAuth } from "../contexts/AuthContext";
+import { api } from "../services/api";
+import { readImeBook, type ImeBook } from "../services/imeBook";
+import { imeMonth, nextPeriod, periodLabel, periodOf, previousPeriod, totalDebt, type ImeBalances, type ImePeriod } from "../services/imeCalc";
+import {
+  bookImportRows, depositedOf, imeApi, inputsOf,
+  type ImeBookData, type ImeImportResult, type ImeMonthData, type ImeReport, type ImeSiteData, type ImeWebData,
+} from "../services/imeStore";
+import { getUserJurisdictionScope } from "../services/jurisdictionService";
 import { formatSoles } from "../services/numberFormat";
+import { ImeEditor } from "./ImeEditor";
 import { ImeSummary } from "./ImeSummary";
-import { ImeWizard } from "./ImeWizard";
 import { CustomSelect } from "./ui/CustomSelect";
+import { LoadMoreSentinel, useIncrementalCount } from "./ui/IncrementalList";
 import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
-import { KpiCard, KpiStrip, StatusChip, TableHeaderCell, TableSearch, UnderlineTabs, type Tone } from "./ui/kit";
+import { TablePagination, usePageSize } from "./ui/TablePagination";
+import { EmptyState, KpiCard, KpiStrip, StatusChip, TableHeaderCell, TableSearch, UnderlineTabs, useTableSort, type Tone } from "./ui/kit";
 
 /**
- * IME de farmacia — PROTOTIPO con datos de ejemplo (docs/IME_FARMACIA.md §5, paso 2).
- * El responsable de farmacia entra directo a su IME del mes; sus IME anteriores van en otra
- * pestaña. La UNGET ve sus establecimientos de un mes y corrige el IME que haga falta (queda
- * corregido; no vuelve a la farmacia). Con `?ime=eess` en la dirección se ve como responsable.
+ * IME de farmacia (docs/IME_FARMACIA.md). El responsable de farmacia entra directo a su IME del
+ * mes; sus IME anteriores van en «Registrados». La UNGET ve sus establecimientos de un mes, abre
+ * cada IME y lo corrige (queda corregido, no vuelve a la farmacia), e importa el historial del libro
+ * INFOSISMED. La DIRESA, la OGESS y la microred no lo ven.
  */
-const STATUS_LABEL: Record<ImeStatus, { label: string; tone: Tone }> = {
+
+type Status = "falta" | "web" | "libro";
+const STATUS_LABEL: Record<Status, { label: string; tone: Tone }> = {
   falta: { label: "Falta registrar", tone: "warning" },
-  registrado: { label: "Registrado", tone: "success" },
+  web: { label: "Registrado", tone: "success" },
   libro: { label: "Del libro", tone: "neutral" },
 };
 
-const resultOf = (m: ImeMockMonth): ImeResult | null =>
-  m.status === "falta"
-    ? null
-    : imeMonth(m.prev, {
-        depositos: m.depositos, ventaSismed: m.sismed.venta, consumoSis: m.sismed.sis, consumoInterv: m.sismed.interv,
-        exoneracion90: 0, exoneracion10: 0, guias: m.sismed.guias, gastos: m.gastos, fondos: [],
-      }, m.period);
+/** El último mes cerrado: el IME de un mes se registra cuando el mes termina. */
+const lastClosedPeriod = (now = new Date()) => previousPeriod(periodOf(now.getFullYear(), now.getMonth() + 1));
+
+const dayOf = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split("-").reverse().join("/") : iso);
+
+type Registry = Map<string, { name: string; microred: string }>;
+
+/** Nombre y microred de cada establecimiento, del registro de Establecimientos. */
+const useRegistry = (): Registry => {
+  const [registry, setRegistry] = useState<Registry>(new Map());
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([api.getFacilities(), api.getMicroredes().catch(() => [])])
+      .then(([facilities, microredes]) => {
+        if (cancelled) return;
+        const mr = new Map(microredes.map((m) => [m.id, (m.name || "").trim()]));
+        setRegistry(new Map(facilities.map((f) => [String(f.code).trim(), { name: f.name, microred: (f.microredId && mr.get(f.microredId)) || "" }])));
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  return registry;
+};
 
 const Money: React.FC<{ value: number | null; tone?: "danger" }> = ({ value, tone }) =>
   value === null ? <span className="text-slate-300">—</span> : <span className={`tabular-nums ${tone === "danger" && value > 0.004 ? "font-bold text-red-600" : ""}`}>{formatSoles(value)}</span>;
@@ -41,237 +69,453 @@ const MonthsOwed: React.FC<{ count: number }> = ({ count }) =>
     </span>
   );
 
-const MonthDetail: React.FC<{ month: ImeMockMonth | null; onClose: () => void; onEdit: () => void }> = ({ month, onClose, onEdit }) => {
-  if (!month) return null;
-  const result = resultOf(month);
+const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <div>
+    <h4 className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-slate-400">{title}</h4>
+    {children}
+  </div>
+);
+
+const Lines: React.FC<{ rows: Array<{ key: string; left: React.ReactNode; right: number }>; empty: string }> = ({ rows, empty }) =>
+  rows.length === 0 ? <p className="text-[13.5px] text-slate-500">{empty}</p> : (
+    <>
+      {rows.map((r) => (
+        <p key={r.key} className="flex justify-between gap-3 border-b border-slate-100 py-1.5 text-[13.5px]"><span className="min-w-0">{r.left}</span><b className="shrink-0 tabular-nums">{formatSoles(r.right)}</b></p>
+      ))}
+    </>
+  );
+
+/** Lo registrado en un mes, de la web o del libro, con sus cifras del Anexo 06. */
+const MonthDetail: React.FC<{
+  report: ImeReport;
+  site: { code: string; name: string };
+  prev: ImeBalances | null;
+  canEdit: boolean;
+  onEdit: () => void;
+  onClose: () => void;
+}> = ({ report, site, prev, canEdit, onEdit, onClose }) => {
+  const data = report.data;
+  const result = prev && data.kind === "web" ? imeMonth(prev, inputsOf(data), report.period) : null;
+  const book = data.kind === "libro" ? (data as ImeBookData) : null;
+  const web = data.kind === "web" ? (data as ImeWebData) : null;
+  const b = report.balances;
   return (
     <ResponsiveDialog
       open
       onClose={onClose}
       size="xl"
-      title={`IME de ${periodLabel(month.period)}`}
-      subtitle={`${month.site.name} · ${month.site.code}`}
+      title={`IME de ${periodLabel(report.period)}`}
+      subtitle={`${site.name} · ${site.code}`}
       footer={
         <>
-          <button type="button" onClick={onClose} className={`${dialogSecondaryButton} hidden md:block`}>Cerrar</button>
-          <div className="flex min-w-0 flex-1 gap-2 md:ml-auto md:flex-none">
-            {result && <button type="button" className={`${dialogSecondaryButton} inline-flex flex-1 items-center justify-center gap-2 md:flex-none`}><FileDown className="h-4 w-4" />Anexo 06 en PDF</button>}
-            <button type="button" onClick={onEdit} className={`${dialogPrimaryButton} md:flex-none`}><PencilLine className="h-4 w-4" />{result ? "Corregir" : "Registrar"}</button>
-          </div>
+          <button type="button" onClick={onClose} className={`${dialogSecondaryButton} ${web && canEdit ? "hidden md:block" : "flex-1 md:flex-none"}`}>Cerrar</button>
+          {web && canEdit && (
+            <button type="button" onClick={onEdit} className={`${dialogPrimaryButton} md:ml-auto md:flex-none`}><PencilLine className="h-4 w-4" />Corregir</button>
+          )}
         </>
       }
     >
-      {result ? (
-        <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-[minmax(0,1fr)_20rem] md:p-5">
-          <div className="min-w-0 space-y-4">
-            {month.explicaciones.length > 0 && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
-                <p className="mb-1 text-[11px] font-black uppercase tracking-wider text-amber-700">Lo que explicó el responsable</p>
-                {month.explicaciones.map((e, i) => <p key={i} className="text-[13.5px] text-slate-700">{e.message} <b>— {e.reason}</b></p>)}
-              </div>
-            )}
-            <div>
-              <h4 className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-slate-400">Depósitos (T6) y qué pagaron</h4>
-              {month.depositos.length === 0 && <p className="text-[13.5px] text-slate-500">No depositó este mes.</p>}
-              {month.depositos.map((d) => (
-                <p key={d.numero} className="flex justify-between border-b border-slate-100 py-1.5 text-[13.5px]"><span>{d.fecha.split("-").reverse().join("/")} · <span className="font-mono">{d.numero}</span></span><b className="tabular-nums">{formatSoles(d.importe)}</b></p>
-              ))}
+      <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-[minmax(0,1fr)_20rem] md:p-5">
+        <div className="min-w-0 space-y-4">
+          <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-500">
+            <StatusChip label={STATUS_LABEL[report.source].label} tone={STATUS_LABEL[report.source].tone} />
+            {report.source === "web" ? <span>Guardado por {report.updatedByName} el {dayOf(report.updatedAt)}</span> : <span>Importado del libro INFOSISMED</span>}
+          </p>
+          {web && web.explicaciones.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
+              <p className="mb-1 text-[11px] font-black uppercase tracking-wider text-amber-700">Lo que explicó el responsable</p>
+              {web.explicaciones.map((e) => <p key={e.code} className="text-[13.5px] text-slate-700">{e.message} <b>— {e.reason}</b></p>)}
+            </div>
+          )}
+          <Section title="Depósitos (T6)">
+            <Lines empty={book?.noVenta ? "No hubo venta." : "No depositó este mes."} rows={data.depositos.map((d, i) => ({ key: `${d.numero}-${i}`, left: <>{dayOf(d.fecha)} · <span className="font-mono">{d.numero}</span></>, right: d.importe }))} />
+            {result && (
               <div className="mt-2 space-y-0.5 text-[13px]">
                 {result.deuda.pagado.map((p) => <p key={p.period} className="text-emerald-700">✓ Pagó {formatSoles(p.amount)} de {periodLabel(p.period)}</p>)}
                 {result.deuda.pendientes.map((p) => <p key={p.period} className="font-bold text-red-700">Debe {formatSoles(p.amount)} de {periodLabel(p.period)}</p>)}
               </div>
-            </div>
-            <div>
-              <h4 className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-slate-400">Boletas</h4>
-              <p className="text-[13.5px] text-slate-700">{month.boletas.rangos.map((r) => `Serie ${r.serie}: ${r.del} a ${r.al}`).join(" · ") || "Sin ventas"}{month.boletas.anuladas ? ` · ${month.boletas.anuladas} anuladas` : ""} · el SISMED tiene {month.sismed.ventas} ventas</p>
-            </div>
-            <div>
-              <h4 className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-slate-400">Guías SISMED del mes</h4>
-              {month.sismed.guias.map((g) => (
-                <p key={g.numero} className="flex justify-between border-b border-slate-100 py-1.5 text-[13.5px]"><span>{g.fecha.split("-").reverse().join("/")} · <span className="font-mono">{g.numero}</span></span><b className="tabular-nums">{formatSoles(g.importe)}</b></p>
-              ))}
-            </div>
-          </div>
-          <div className="self-start overflow-hidden rounded-2xl border border-slate-200"><ImeSummary result={result} /></div>
+            )}
+            {book?.regularizacion && <p className="mt-2 text-[13px] text-slate-600">{book.regularizacion}</p>}
+          </Section>
+          <Section title="Boletas">
+            <p className="text-[13.5px] text-slate-700">
+              {web
+                ? (web.boletas.rangos.map((r) => `Serie ${r.serie}: ${r.del} a ${r.al}`).join(" · ") || "Sin ventas") + (web.boletas.anuladas ? ` · ${web.boletas.anuladas} anuladas` : "") + ` · el SISMED tiene ${web.sismed.ventas} ventas`
+                : book && book.boletas.al > 0 ? `Serie ${book.boletas.serie}: ${book.boletas.del} a ${book.boletas.al}${book.boletas.anuladas ? ` · ${book.boletas.anuladas} anuladas` : ""}` : "Sin boletas"}
+            </p>
+          </Section>
+          <Section title="Recetas del mes">
+            {(() => {
+              const r = web ? web.sismed.recetas : book!.emitidas;
+              return <p className="text-[13.5px] text-slate-700">Demanda {r.demanda} · SIS {r.sis} · Intervención {r.interv}{r.exoneraciones ? ` · Exoneraciones ${r.exoneraciones}` : ""}</p>;
+            })()}
+          </Section>
+          <Section title="Guías SISMED (abastecimiento)">
+            <Lines empty="Ninguna en el mes." rows={(web ? web.sismed.guias : book?.guias ?? []).map((g, i) => ({ key: `${g.numero}-${i}`, left: <>{dayOf(g.fecha)} · <span className="font-mono">{g.numero}</span></>, right: g.importe }))} />
+          </Section>
+          {data.gastos.length > 0 && (
+            <Section title="Bienes y servicios (10 %)">
+              <Lines empty="" rows={data.gastos.map((g, i) => ({ key: String(i), left: <>{dayOf(g.fecha)} · {g.detalle} <span className="text-slate-400">{g.documento}</span></>, right: g.importe }))} />
+            </Section>
+          )}
         </div>
-      ) : (
-        <div className="p-6 text-center text-sm text-slate-500">El responsable de farmacia aún no registra este mes. Puede registrarlo usted con «Registrar».</div>
-      )}
-    </ResponsiveDialog>
-  );
-};
-
-const SupervisorView: React.FC<{ onOpen: (m: ImeMockMonth) => void }> = ({ onOpen }) => {
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("all");
-  const [menuOpen, setMenuOpen] = useState(false);
-  const rows = useMemo(() => IME_MOCK_MONTHS.map((m) => {
-    const r = resultOf(m);
-    const debts = r ? r.deuda.pendientes : [];
-    return { m, r, debt: totalDebt(debts), months: debts.length };
-  }), []);
-  const filtered = rows.filter(({ m, r, debt }) =>
-    (status === "all" || (status === "deuda" ? Boolean(r) && debt > 0.004 : m.status === status)) &&
-    `${m.site.name} ${m.site.code} ${m.site.microred}`.toLowerCase().includes(search.toLowerCase()),
-  );
-  const registered = rows.filter((x) => x.r).length;
-  const deposited = rows.reduce((s, x) => s + (x.r?.venta ?? 0), 0);
-  const withDebt = rows.filter((x) => x.r && x.debt > 0.004);
-  const debtTotal = withDebt.reduce((s, x) => s + x.debt, 0);
-  const longDebt = withDebt.filter((x) => x.months >= 3).length;
-  const count = (s: string) => rows.filter((x) => x.m.status === s).length;
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <CustomSelect size="md" prefix="Mes" ariaLabel="Mes" containerClassName="w-60" value="2027-01" onChange={() => {}} options={[{ value: "2027-01", label: "enero 2027" }, { value: "2026-12", label: "diciembre 2026", hint: "del libro" }]} />
-        <span className="text-[13px] text-slate-500">UNGET Bellavista · {IME_MOCK_SITES.length} establecimientos</span>
-        <div className="relative ml-auto">
-          <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label="Más acciones" className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
-            <MoreHorizontal className="h-5 w-5" />
-          </button>
-          {menuOpen && (
-            <div className="absolute right-0 top-11 z-20 w-72 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl">
-              <button type="button" className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-slate-50">
-                <Upload className="mt-0.5 h-4 w-4 text-teal-600" />
-                <span><span className="block text-[13px] font-bold text-slate-800">Importar del libro INFOSISMED</span><span className="text-[12px] text-slate-500">Agrega o actualiza los meses del libro</span></span>
-              </button>
-              <button type="button" className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-slate-50">
-                <FileSpreadsheet className="mt-0.5 h-4 w-4 text-teal-600" />
-                <span><span className="block text-[13px] font-bold text-slate-800">Excel del mes</span><span className="text-[12px] text-slate-500">Todos los establecimientos con sus cifras y deudas</span></span>
-              </button>
+        <div className="self-start overflow-hidden rounded-2xl border border-slate-200">
+          {result ? <ImeSummary result={result} /> : (
+            <div className="space-y-1 p-4 text-[13.5px]">
+              <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-slate-400">Saldos al cierre del mes</p>
+              <p className="flex justify-between"><span>Depositado</span><b className="tabular-nums">{formatSoles(depositedOf(data))}</b></p>
+              <p className="flex justify-between"><span>Saldo 90 %</span><b className="tabular-nums">{formatSoles(b.saldo90)}</b></p>
+              <p className="flex justify-between"><span>Saldo 10 %</span><b className="tabular-nums">{formatSoles(b.saldo10)}</b></p>
+              <p className="flex justify-between"><span>Reembolso SIS pendiente</span><b className="tabular-nums">{formatSoles(b.reembolsoSis)}</b></p>
+              <p className="flex justify-between"><span>Falta depositar</span><b className={`tabular-nums ${totalDebt(b.deudas) > 0 ? "text-red-600" : ""}`}>{formatSoles(totalDebt(b.deudas))}</b></p>
             </div>
           )}
         </div>
       </div>
-
-      <KpiStrip cols="md:grid-cols-3">
-        <KpiCard watermark tone="info" icon={<ClipboardList />} label="Registrados" value={`${registered} de ${rows.length}`} progress={registered / rows.length} hint={`${rows.length - registered} faltan`} onClick={() => setStatus(status === "falta" ? "all" : "falta")} active={status === "falta"} />
-        <KpiCard watermark tone="success" icon={<Banknote />} label="Depositado en el mes" value={formatSoles(deposited)} hint="suma de los T6" />
-        <KpiCard watermark tone="danger" icon={<AlertTriangle />} label="Deuda acumulada" value={formatSoles(debtTotal)} hint={`${withDebt.length === 1 ? "1 establecimiento" : `${withDebt.length} establecimientos`}${longDebt ? ` · ${longDebt} con 3 meses o más` : ""}`} onClick={() => setStatus(status === "deuda" ? "all" : "deuda")} active={status === "deuda"} />
-      </KpiStrip>
-
-      <div className="rounded-2xl border border-slate-200 bg-white shadow-sm md:overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-slate-100 p-3 sm:px-4">
-          <TableSearch value={search} onChange={setSearch} placeholder="Buscar establecimiento, código o microred" className="md:min-w-[16rem]" />
-          <div className="ml-auto hidden md:block">
-            <CustomSelect
-              size="md" prefix="Estado" ariaLabel="Estado" containerClassName="w-60" value={status} onChange={setStatus}
-              options={[
-                { value: "all", label: "Todos", count: rows.length },
-                { value: "falta", label: STATUS_LABEL.falta.label, count: count("falta") },
-                { value: "registrado", label: STATUS_LABEL.registrado.label, count: count("registrado") },
-                { value: "deuda", label: "Con deuda", count: withDebt.length },
-              ]}
-            />
-          </div>
-        </div>
-        <div className="hidden md:block">
-          <table className="w-full text-[13px]">
-            <thead className="bg-slate-50">
-              <tr>
-                <TableHeaderCell>Establecimiento</TableHeaderCell>
-                <TableHeaderCell>Estado</TableHeaderCell>
-                <TableHeaderCell align="right">Venta del mes</TableHeaderCell>
-                <TableHeaderCell align="right">Depositado</TableHeaderCell>
-                <TableHeaderCell align="right">Debe</TableHeaderCell>
-                <TableHeaderCell align="center">Sin depositar</TableHeaderCell>
-                <TableHeaderCell align="right"><span className="sr-only">Abrir</span></TableHeaderCell>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filtered.map(({ m, r, debt, months }) => (
-                <tr key={m.site.code} onClick={() => onOpen(m)} className="h-[58px] cursor-pointer hover:bg-slate-50/80">
-                  <td className="px-4 py-2">
-                    <p className="font-bold text-slate-800">{m.site.name}</p>
-                    <p className="text-[12px] text-slate-500"><span className="font-mono">{m.site.code}</span> · {m.site.microred}</p>
-                  </td>
-                  <td className="px-4">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <StatusChip label={STATUS_LABEL[m.status].label} tone={STATUS_LABEL[m.status].tone} />
-                      {m.explicaciones.length > 0 && <span title="Trae explicaciones del responsable" className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">con explicación</span>}
-                    </div>
-                  </td>
-                  <td className="px-4 text-right"><Money value={m.sismed.venta} /></td>
-                  <td className="px-4 text-right"><Money value={r ? r.venta : null} /></td>
-                  <td className="px-4 text-right"><Money value={r ? debt : null} tone="danger" /></td>
-                  <td className="px-4 text-center">{r ? <MonthsOwed count={months} /> : <span className="text-slate-300">—</span>}</td>
-                  <td className="px-3 text-right"><ChevronRight className="ml-auto h-4 w-4 text-slate-300" /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="divide-y divide-slate-100 md:hidden">
-          {filtered.map(({ m, r, debt, months }) => (
-            <button key={m.site.code} type="button" onClick={() => onOpen(m)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
-              <div className="min-w-0 flex-1">
-                <p className="text-[14px] font-bold text-slate-800">{m.site.name}</p>
-                <p className="text-[12px] text-slate-500"><span className="font-mono">{m.site.code}</span> · {m.site.microred}</p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
-                  <StatusChip label={STATUS_LABEL[m.status].label} tone={STATUS_LABEL[m.status].tone} />
-                  {r && <span className="text-slate-600">depositado <b className="tabular-nums">{formatSoles(r.venta)}</b></span>}
-                  {r && debt > 0.004 && <span className="font-bold text-red-600">debe {formatSoles(debt)} ({months === 1 ? "1 mes" : `${months} meses`})</span>}
-                </div>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
+    </ResponsiveDialog>
   );
 };
 
-/** Los IME anteriores del establecimiento, en su propia pestaña. */
-const SiteHistory: React.FC<{ month: ImeMockMonth }> = ({ month }) => {
-  const history = [...imeMockHistory(month.prev)].reverse();
+/** Importar el historial del libro INFOSISMED: lee el archivo, muestra qué trae y lo carga. */
+const ImportDialog: React.FC<{ book: ImeBook; fileName: string; onClose: () => void; onDone: () => void }> = ({ book, fileName, onClose, onDone }) => {
+  const rows = useMemo(() => bookImportRows(book), [book]);
+  const [done, setDone] = useState<number | null>(null);
+  const [result, setResult] = useState<ImeImportResult | null>(null);
+  const [error, setError] = useState("");
+  const sites = new Set(rows.map((r) => r.code)).size;
+  const periods = rows.map((r) => r.period).sort();
+  const busy = done !== null && !result && !error;
+
+  const run = async () => {
+    setDone(0);
+    setError("");
+    try {
+      const res = await imeApi.importBook(rows, setDone);
+      setResult(res);
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo importar el libro.");
+    }
+  };
+
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm md:overflow-hidden">
-      <table className="hidden w-full text-[13px] md:table">
-        <thead className="bg-slate-50">
-          <tr>
-            <TableHeaderCell>Mes</TableHeaderCell>
-            <TableHeaderCell>Estado</TableHeaderCell>
-            <TableHeaderCell align="right">Venta</TableHeaderCell>
-            <TableHeaderCell align="right">Depositado</TableHeaderCell>
-            <TableHeaderCell align="right">Saldo 90 %</TableHeaderCell>
-            <TableHeaderCell align="right">Saldo 10 %</TableHeaderCell>
-            <TableHeaderCell align="right"><span className="sr-only">PDF</span></TableHeaderCell>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {history.map((h) => (
-            <tr key={h.period} className="h-[52px]">
-              <td className="px-4 font-bold capitalize text-slate-800">{periodLabel(h.period)}</td>
-              <td className="px-4"><StatusChip label={STATUS_LABEL[h.status].label} tone={STATUS_LABEL[h.status].tone} /></td>
-              <td className="px-4 text-right"><Money value={h.venta} /></td>
-              <td className="px-4 text-right"><Money value={h.depositado} /></td>
-              <td className="px-4 text-right"><Money value={h.saldo90} /></td>
-              <td className="px-4 text-right"><Money value={h.saldo10} /></td>
-              <td className="px-4 text-right"><button type="button" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[12px] font-bold text-slate-600"><FileDown className="h-3.5 w-3.5" />Anexo 06</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="divide-y divide-slate-100 md:hidden">
-        {history.map((h) => (
-          <div key={h.period} className="flex items-center gap-3 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-[15px] font-bold capitalize text-slate-800">{periodLabel(h.period)}</p>
-              <p className="text-[13px] text-slate-600">vendió <b className="tabular-nums">{formatSoles(h.venta)}</b> · depositó <b className="tabular-nums">{formatSoles(h.depositado)}</b></p>
-            </div>
-            <button type="button" aria-label="Anexo 06 en PDF" className="grid h-11 w-11 place-items-center rounded-xl border border-slate-200 text-slate-600"><FileDown className="h-4 w-4" /></button>
-          </div>
-        ))}
+    <ResponsiveDialog
+      open
+      onClose={onClose}
+      busy={busy}
+      title="Importar del libro INFOSISMED"
+      subtitle={fileName}
+      footer={result ? (
+        <button type="button" onClick={onClose} className={`${dialogPrimaryButton} md:ml-auto md:flex-none`}>Listo</button>
+      ) : (
+        <>
+          <button type="button" onClick={onClose} disabled={busy} className={dialogSecondaryButton}>Cancelar</button>
+          <button type="button" onClick={run} disabled={busy} className={`${dialogPrimaryButton} md:ml-auto md:flex-none`}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}{busy ? `Importando ${done} de ${rows.length}…` : "Importar"}
+          </button>
+        </>
+      )}
+    >
+      <div className="space-y-3 p-4 text-[14.5px] text-slate-700 md:p-6">
+        {result ? (
+          <>
+            <p className="text-[16px] font-bold text-emerald-700">Se importaron {result.imported} meses.</p>
+            {result.skippedWeb > 0 && <p>{result.skippedWeb} {result.skippedWeb === 1 ? "mes ya estaba registrado" : "meses ya estaban registrados"} en la web y no se tocaron.</p>}
+            {result.outside.length > 0 && <p className="text-amber-800">No son de su jurisdicción y no se importaron: {result.outside.join(", ")}.</p>}
+          </>
+        ) : (
+          <>
+            <p>El libro trae <b>{rows.length} meses</b> de <b>{sites} establecimientos</b>, de {periods.length ? periodLabel(periods[0]) : "—"} a {periods.length ? periodLabel(periods[periods.length - 1]) : "—"}.</p>
+            <p>Se cargan tal cual, de solo lectura. Si ya estaban, se actualizan; <b>un mes registrado en la web no se toca</b>. Se puede volver a importar cuando el libro tenga más meses.</p>
+            {book.orphans > 0 && <p className="text-[13px] text-slate-500">{book.orphans} filas de T6 o guías no tienen su mes en el libro y no se cargan.</p>}
+          </>
+        )}
+        {error && <p className="rounded-xl bg-red-50 px-3 py-2 font-semibold text-red-700">{error}</p>}
       </div>
+    </ResponsiveDialog>
+  );
+};
+
+/** La UNGET (y el ADMIN): sus establecimientos de un mes. */
+const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ username, registry }) => {
+  const [period, setPeriod] = useState<ImePeriod>(lastClosedPeriod);
+  const [data, setData] = useState<ImeMonthData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("all");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ code: string; site: ImeSiteData } | null>(null);
+  const [importing, setImporting] = useState<{ book: ImeBook; fileName: string } | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePageSize("ime-mes", 20);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setData(await imeApi.month(period));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo cargar el IME.");
+    } finally {
+      setLoading(false);
+    }
+  }, [period]);
+  useEffect(() => { void load(); }, [load]);
+
+  const rows = useMemo(() => {
+    if (!data) return [];
+    const byCode = new Map(data.reports.map((r) => [r.code, r]));
+    const prevBy = new Map(data.previous.map((r) => [r.code, r]));
+    return data.codes.map((code) => {
+      const report = byCode.get(code) ?? null;
+      const info = registry.get(code);
+      const deudas = report ? report.balances.deudas : [];
+      return {
+        code,
+        name: info?.name || code,
+        microred: info?.microred || "",
+        report,
+        prev: prevBy.get(code)?.balances ?? null,
+        status: (report ? report.source : "falta") as Status,
+        venta: report?.data.kind === "web" ? (report.data as ImeWebData).sismed.venta : null,
+        depositado: report ? depositedOf(report.data) : null,
+        debe: report ? totalDebt(deudas) : null,
+        meses: deudas.length,
+        explicaciones: report?.data.kind === "web" ? (report.data as ImeWebData).explicaciones.length : 0,
+      };
+    });
+  }, [data, registry]);
+
+  const filteredRows = rows.filter((r) =>
+    (status === "all" || (status === "deuda" ? (r.debe ?? 0) > 0.004 : r.status === status)) &&
+    `${r.name} ${r.code} ${r.microred}`.toLowerCase().includes(search.toLowerCase()),
+  );
+  const { sorted: filtered, headSort } = useTableSort(filteredRows, {
+    name: (r) => r.name, status: (r) => r.status, venta: (r) => r.venta, depositado: (r) => r.depositado, debe: (r) => r.debe, meses: (r) => r.meses,
+  });
+  useEffect(() => setPage(1), [search, status, period]);
+  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const mobile = useIncrementalCount(filtered.length, `${search}|${status}|${period}`, 20);
+
+  const registered = rows.filter((r) => r.report).length;
+  const deposited = rows.reduce((s, r) => s + (r.depositado ?? 0), 0);
+  const withDebt = rows.filter((r) => (r.debe ?? 0) > 0.004);
+  const debtTotal = withDebt.reduce((s, r) => s + (r.debe ?? 0), 0);
+  const longDebt = withDebt.filter((r) => r.meses >= 3).length;
+  const count = (s: string) => rows.filter((r) => r.status === s).length;
+
+  const periodOptions = useMemo(() => {
+    const set = new Set([...(data?.periods ?? []), lastClosedPeriod(), period]);
+    return [...set].sort().reverse().map((p) => ({ value: p, label: periodLabel(p) }));
+  }, [data, period]);
+
+  const openEditor = async (code: string) => {
+    try {
+      setEditing({ code, site: await imeApi.site(code) });
+      setOpen(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo abrir el IME.");
+    }
+  };
+
+  const onBookFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const book = readImeBook(await file.arrayBuffer());
+      if (!book.months.length) throw new Error("El libro no trae meses del IME guardados.");
+      setImporting({ book, fileName: file.name });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo leer el libro.");
+    }
+  };
+
+  if (editing) {
+    const info = registry.get(editing.code);
+    return (
+      <ImeEditor
+        username={username}
+        site={{ code: editing.code, name: info?.name || editing.code }}
+        period={period}
+        reports={editing.site.reports}
+        canEdit={editing.site.canEdit}
+        onSaved={() => { setEditing(null); void load(); }}
+        onBack={() => setEditing(null)}
+      />
+    );
+  }
+
+  const openRow = rows.find((r) => r.code === open);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <CustomSelect size="md" prefix="Mes" ariaLabel="Mes" containerClassName="w-60" value={period} onChange={setPeriod} options={periodOptions} searchable />
+        {data && <span className="text-[13px] text-slate-500">{data.codes.length} establecimientos</span>}
+        {data?.canImport && (
+          <div className="relative ml-auto">
+            <button type="button" onClick={() => setMenuOpen((o) => !o)} aria-label="Más acciones" className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+              <MoreHorizontal className="h-5 w-5" />
+            </button>
+            {menuOpen && (
+              <div className="absolute right-0 top-11 z-20 w-72 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                <button type="button" onClick={() => { setMenuOpen(false); fileInput.current?.click(); }} className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-slate-50">
+                  <Upload className="mt-0.5 h-4 w-4 text-teal-600" />
+                  <span><span className="block text-[13px] font-bold text-slate-800">Importar del libro INFOSISMED</span><span className="text-[12px] text-slate-500">Agrega o actualiza los meses del libro</span></span>
+                </button>
+              </div>
+            )}
+            <input ref={fileInput} type="file" accept=".xlsm,.xlsx" className="sr-only" onChange={(e) => { void onBookFile(e.target.files?.[0]); e.target.value = ""; }} />
+          </div>
+        )}
+      </div>
+
+      {error ? (
+        <EmptyState icon={<FileWarning className="h-6 w-6" />} title="No se pudo cargar el IME" description={error}
+          action={<button type="button" onClick={() => void load()} className="h-10 rounded-xl bg-teal-600 px-4 text-sm font-bold text-white">Reintentar</button>} />
+      ) : (
+        <>
+          <KpiStrip cols="md:grid-cols-3">
+            <KpiCard watermark tone="info" icon={<ClipboardList />} label="Registrados" value={`${registered} de ${rows.length}`} progress={rows.length ? registered / rows.length : 0} hint={`${rows.length - registered} faltan`} onClick={() => setStatus(status === "falta" ? "all" : "falta")} active={status === "falta"} />
+            <KpiCard watermark tone="success" icon={<Banknote />} label="Depositado en el mes" value={formatSoles(deposited)} hint="suma de los T6" />
+            <KpiCard watermark tone="danger" icon={<AlertTriangle />} label="Deuda acumulada" value={formatSoles(debtTotal)} hint={`${withDebt.length === 1 ? "1 establecimiento" : `${withDebt.length} establecimientos`}${longDebt ? ` · ${longDebt} con 3 meses o más` : ""}`} onClick={() => setStatus(status === "deuda" ? "all" : "deuda")} active={status === "deuda"} />
+          </KpiStrip>
+
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm md:overflow-hidden">
+            <div className="flex items-center gap-2 border-b border-slate-100 p-3 sm:px-4">
+              <TableSearch value={search} onChange={setSearch} placeholder="Buscar establecimiento, código o microred" className="md:min-w-[16rem]" />
+              <div className="ml-auto hidden md:block">
+                <CustomSelect
+                  size="md" prefix="Estado" ariaLabel="Estado" containerClassName="w-60" value={status} onChange={setStatus}
+                  options={[
+                    { value: "all", label: "Todos", count: rows.length },
+                    { value: "falta", label: STATUS_LABEL.falta.label, count: count("falta") },
+                    { value: "web", label: STATUS_LABEL.web.label, count: count("web") },
+                    { value: "libro", label: STATUS_LABEL.libro.label, count: count("libro") },
+                    { value: "deuda", label: "Con deuda", count: withDebt.length },
+                  ]}
+                />
+              </div>
+            </div>
+            {loading && !data ? (
+              <div className="flex h-48 items-center justify-center gap-2 text-sm font-semibold text-slate-500"><Loader2 className="h-5 w-5 animate-spin text-teal-600" />Cargando el IME…</div>
+            ) : filtered.length === 0 ? (
+              <EmptyState icon={<ClipboardList className="h-6 w-6" />} title={rows.length ? "Ningún establecimiento coincide" : "Sin establecimientos"} description={rows.length ? "Pruebe con otra búsqueda o filtro." : "No hay establecimientos en su jurisdicción."} />
+            ) : (
+              <>
+                <div className="hidden md:block">
+                  <table className="w-full text-[13px]">
+                    <thead className="bg-slate-50">
+                      <tr>
+                        <TableHeaderCell sort={headSort("name")}>Establecimiento</TableHeaderCell>
+                        <TableHeaderCell sort={headSort("status")}>Estado</TableHeaderCell>
+                        <TableHeaderCell align="right" sort={headSort("venta")}>Venta del mes</TableHeaderCell>
+                        <TableHeaderCell align="right" sort={headSort("depositado")}>Depositado</TableHeaderCell>
+                        <TableHeaderCell align="right" sort={headSort("debe")}>Debe</TableHeaderCell>
+                        <TableHeaderCell align="center" sort={headSort("meses")}>Sin depositar</TableHeaderCell>
+                        <TableHeaderCell align="right"><span className="sr-only">Abrir</span></TableHeaderCell>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {pageRows.map((r) => (
+                        <tr key={r.code} onClick={() => (r.report ? setOpen(r.code) : data?.canEdit ? void openEditor(r.code) : undefined)} className="h-[58px] cursor-pointer hover:bg-slate-50/80">
+                          <td className="px-4 py-2">
+                            <p className="font-bold text-slate-800">{r.name}</p>
+                            <p className="text-[12px] text-slate-500"><span className="font-mono">{r.code}</span>{r.microred ? ` · ${r.microred}` : ""}</p>
+                          </td>
+                          <td className="px-4">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <StatusChip label={STATUS_LABEL[r.status].label} tone={STATUS_LABEL[r.status].tone} />
+                              {r.explicaciones > 0 && <span title="Trae explicaciones del responsable" className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">con explicación</span>}
+                            </div>
+                          </td>
+                          <td className="px-4 text-right"><Money value={r.venta} /></td>
+                          <td className="px-4 text-right"><Money value={r.depositado} /></td>
+                          <td className="px-4 text-right"><Money value={r.debe} tone="danger" /></td>
+                          <td className="px-4 text-center">{r.report ? <MonthsOwed count={r.meses} /> : <span className="text-slate-300">—</span>}</td>
+                          <td className="px-3 text-right"><ChevronRight className="ml-auto h-4 w-4 text-slate-300" /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <TablePagination page={page} pageSize={pageSize} total={filtered.length} onPageChange={setPage} onPageSizeChange={setPageSize} itemLabel="establecimientos" />
+                </div>
+                <div className="divide-y divide-slate-100 md:hidden">
+                  {filtered.slice(0, mobile.count).map((r) => (
+                    <button key={r.code} type="button" onClick={() => (r.report ? setOpen(r.code) : data?.canEdit ? void openEditor(r.code) : undefined)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[14px] font-bold text-slate-800">{r.name}</p>
+                        <p className="text-[12px] text-slate-500"><span className="font-mono">{r.code}</span>{r.microred ? ` · ${r.microred}` : ""}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+                          <StatusChip label={STATUS_LABEL[r.status].label} tone={STATUS_LABEL[r.status].tone} />
+                          {r.depositado !== null && <span className="text-slate-600">depositado <b className="tabular-nums">{formatSoles(r.depositado)}</b></span>}
+                          {(r.debe ?? 0) > 0.004 && <span className="font-bold text-red-600">debe {formatSoles(r.debe ?? 0)} ({r.meses === 1 ? "1 mes" : `${r.meses} meses`})</span>}
+                        </div>
+                      </div>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+                    </button>
+                  ))}
+                  <LoadMoreSentinel hasMore={mobile.hasMore} onLoadMore={mobile.loadMore} shown={mobile.count} total={filtered.length} itemLabel="establecimientos" />
+                </div>
+              </>
+            )}
+          </div>
+        </>
+      )}
+
+      {openRow?.report && (
+        <MonthDetail
+          report={openRow.report}
+          site={{ code: openRow.code, name: openRow.name }}
+          prev={openRow.prev}
+          canEdit={Boolean(data?.canEdit)}
+          onEdit={() => void openEditor(openRow.code)}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {importing && <ImportDialog book={importing.book} fileName={importing.fileName} onClose={() => setImporting(null)} onDone={() => void load()} />}
     </div>
   );
 };
 
-/** El responsable de farmacia entra directo a su IME del mes; lo anterior va en «Registrados». */
-const SiteView: React.FC<{ month: ImeMockMonth }> = ({ month }) => {
+/** El responsable de farmacia: su IME del mes y, en otra pestaña, los anteriores. */
+const SiteView: React.FC<{ username: string; site: { code: string; name: string } }> = ({ username, site }) => {
+  const [data, setData] = useState<ImeSiteData | null>(null);
+  const [error, setError] = useState("");
   const [tab, setTab] = useState<"mes" | "registrados">("mes");
+  const [open, setOpen] = useState<ImeReport | null>(null);
+  const [editing, setEditing] = useState<ImePeriod | null>(null);
+
+  const load = useCallback(async () => {
+    setError("");
+    try {
+      setData(await imeApi.site(site.code));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo cargar el IME.");
+    }
+  }, [site.code]);
+  useEffect(() => { void load(); }, [load]);
+
+  // El mes que toca: el que sigue al último guardado, sin pasar del último mes cerrado.
+  const pending = useMemo(() => {
+    const closed = lastClosedPeriod();
+    const periods = (data?.reports ?? []).map((r) => r.period).sort();
+    const last = periods[periods.length - 1];
+    return !last || last >= closed ? closed : nextPeriod(last);
+  }, [data]);
+
+  if (error) return <EmptyState icon={<FileWarning className="h-6 w-6" />} title="No se pudo cargar el IME" description={error} action={<button type="button" onClick={() => void load()} className="h-10 rounded-xl bg-teal-600 px-4 text-sm font-bold text-white">Reintentar</button>} />;
+  if (!data) return <div className="flex h-48 items-center justify-center gap-2 text-sm font-semibold text-slate-500"><Loader2 className="h-5 w-5 animate-spin text-teal-600" />Cargando su IME…</div>;
+
+  if (editing) {
+    return <ImeEditor username={username} site={site} period={editing} reports={data.reports} canEdit={data.canEdit} onSaved={() => { setEditing(null); void load(); }} onBack={() => setEditing(null)} />;
+  }
+
+  const history = [...data.reports].sort((a, b) => b.period.localeCompare(a.period));
+  const byPeriod = new Map(data.reports.map((r) => [r.period, r]));
+
   return (
     <div className="mx-auto max-w-3xl">
       <UnderlineTabs
@@ -279,29 +523,55 @@ const SiteView: React.FC<{ month: ImeMockMonth }> = ({ month }) => {
         className="mb-5"
         value={tab}
         onChange={setTab}
-        tabs={[{ id: "mes", label: `IME de ${periodLabel(month.period)}` }, { id: "registrados", label: "Registrados", count: imeMockHistory(month.prev).length }]}
+        tabs={[{ id: "mes", label: `IME de ${periodLabel(pending)}` }, { id: "registrados", label: "Registrados", count: history.length }]}
       />
-      {tab === "mes" ? <ImeWizard key={month.site.code} month={month} embedded /> : <SiteHistory month={month} />}
+      {tab === "mes" ? (
+        <ImeEditor key={pending} username={username} site={site} period={pending} reports={data.reports} canEdit={data.canEdit} onSaved={() => void load()} embedded />
+      ) : history.length === 0 ? (
+        <EmptyState icon={<ClipboardList className="h-6 w-6" />} title="Todavía no hay IME" description="Aquí aparecerán sus IME guardados." />
+      ) : (
+        <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white shadow-sm">
+          {history.map((r) => (
+            <button key={r.period} type="button" onClick={() => setOpen(r)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50/80">
+              <div className="min-w-0 flex-1">
+                <p className="text-[15px] font-bold capitalize text-slate-800">{periodLabel(r.period)}</p>
+                <p className="text-[13px] text-slate-600">depositó <b className="tabular-nums">{formatSoles(depositedOf(r.data))}</b>{totalDebt(r.balances.deudas) > 0.004 && <> · <span className="font-bold text-red-600">debe {formatSoles(totalDebt(r.balances.deudas))}</span></>}</p>
+              </div>
+              <StatusChip label={STATUS_LABEL[r.source].label} tone={STATUS_LABEL[r.source].tone} />
+              <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+            </button>
+          ))}
+        </div>
+      )}
+      {open && (
+        <MonthDetail
+          report={open}
+          site={site}
+          prev={byPeriod.get(previousPeriod(open.period))?.balances ?? null}
+          canEdit={data.canEdit}
+          onEdit={() => { setEditing(open.period); setOpen(null); }}
+          onClose={() => setOpen(null)}
+        />
+      )}
     </div>
   );
 };
 
 const ImeModule: React.FC = () => {
-  const query = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
-  const asSite = query.get("ime") === "eess";
-  const [open, setOpen] = useState<ImeMockMonth | null>(null);
-  const [editing, setEditing] = useState<ImeMockMonth | null>(null);
-  const siteMonth = IME_MOCK_MONTHS[Number(query.get("eess") ?? 3)] ?? IME_MOCK_MONTHS[3];
+  const { user } = useAuth();
+  const registry = useRegistry();
+  const scope = getUserJurisdictionScope(user);
+  const username = user?.username ?? "";
 
-  if (asSite) return <SiteView month={siteMonth} />;
-  if (editing) return <ImeWizard month={editing} onBack={() => setEditing(null)} />;
-
-  return (
-    <>
-      <SupervisorView onOpen={setOpen} />
-      <MonthDetail key={open?.site.code} month={open} onClose={() => setOpen(null)} onEdit={() => { setEditing(open); setOpen(null); }} />
-    </>
-  );
+  if (scope.level === "IPRESS") {
+    const code = (scope.facilityCode || "").slice(0, 5);
+    if (!/^\d{5}$/.test(code)) {
+      return <EmptyState icon={<FileWarning className="h-6 w-6" />} title="Su usuario no tiene establecimiento" description="Pida que le asignen su establecimiento en Administración → Usuarios." />;
+    }
+    return <SiteView username={username} site={{ code, name: registry.get(code)?.name || user?.facilityData?.name || code }} />;
+  }
+  if (scope.level === "UNGET" || user?.role === "ADMIN") return <SupervisorView username={username} registry={registry} />;
+  return <EmptyState icon={<FileWarning className="h-6 w-6" />} title="El IME no es de su nivel" description="Lo registra el responsable de farmacia de cada establecimiento y lo corrige su UNGET." />;
 };
 
 export default ImeModule;

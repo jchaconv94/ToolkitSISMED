@@ -12,8 +12,10 @@ import type { SourceData } from "./guidesReviewLoad";
  */
 
 export type SourceKind = "warehouse" | "ici";
+/** Las carpetas que se recuerdan: las dos de Revisión de guías y la del IME de farmacia (su propio SISMED). */
+export type FolderKind = SourceKind | "ime";
 
-export const SOURCE_FILES: Record<SourceKind, { required: string[]; optional: string[] }> = {
+export const SOURCE_FILES: Record<FolderKind, { required: string[]; optional: string[] }> = {
   // MTIPOCONP: el nombre del concepto de cada guía (2026-12-01).
   warehouse: { required: ["TMOVIM.DBF", "TMOVIMDET.DBF"], optional: ["MALMACEN.DBF", "MPRODUCTO.DBF", "MTIPOCONP.DBF"] },
   // MPRODUCTO del SISMED del ICI: el catálogo del almacén solo trae lo que el almacén maneja, y
@@ -21,6 +23,9 @@ export const SOURCE_FILES: Record<SourceKind, { required: string[]; optional: st
   // TFORMATO: las recetas del mes de cada farmacia, para el ICI en PDF; MALMACEN: el nombre de
   // cada farmacia (`06524F01`), que el del almacén no trae (2026-12-01).
   ici: { required: ["TFORMDET.DBF"], optional: ["MPRODUCTO.DBF", "TFORMATO.DBF", "MALMACEN.DBF"] },
+  // IME de farmacia (2026-12-01): venta y consumos valorizados (TFORMDET), recetas (TFORMATO) y
+  // las guías de ingreso del mes (TMOVIM y TMOVIMDET), del SISMED del propio establecimiento.
+  ime: { required: ["TFORMDET.DBF"], optional: ["TFORMATO.DBF", "TMOVIM.DBF", "TMOVIMDET.DBF"] },
 };
 
 /** Archivos encontrados por nombre en mayúsculas («TMOVIM.DBF»). */
@@ -40,10 +45,10 @@ export type FolderHandle = DirHandle;
 export const folderPickerSupported = () => typeof window !== "undefined" && "showDirectoryPicker" in window;
 
 const store = localforage.createInstance({ name: "toolkit-sismed", storeName: "revision-guias", driver: localforage.INDEXEDDB });
-const folderKey = (user: string, kind: SourceKind) => `carpeta:${user || "anon"}:${kind}`;
+const folderKey = (user: string, kind: FolderKind) => `carpeta:${user || "anon"}:${kind}`;
 
 /** Elige la carpeta (necesita un clic). Devuelve null si la persona cancela. */
-export const pickFolder = async (kind: SourceKind): Promise<FolderHandle | null> => {
+export const pickFolder = async (kind: FolderKind): Promise<FolderHandle | null> => {
   if (!folderPickerSupported()) return null;
   try {
     return await (window as unknown as { showDirectoryPicker: (o: object) => Promise<FolderHandle> }).showDirectoryPicker({ id: `sismed-${kind}`, mode: "read" });
@@ -53,7 +58,7 @@ export const pickFolder = async (kind: SourceKind): Promise<FolderHandle | null>
 };
 
 /** Recuerda la carpeta cuando se leyó bien: una que dio error no reemplaza a la anterior. */
-export const rememberFolder = async (user: string, kind: SourceKind, handle: FolderHandle) => {
+export const rememberFolder = async (user: string, kind: FolderKind, handle: FolderHandle) => {
   try {
     await store.setItem(folderKey(user, kind), handle);
   } catch {
@@ -61,7 +66,7 @@ export const rememberFolder = async (user: string, kind: SourceKind, handle: Fol
   }
 };
 
-export const savedFolder = async (user: string, kind: SourceKind): Promise<FolderHandle | null> => {
+export const savedFolder = async (user: string, kind: FolderKind): Promise<FolderHandle | null> => {
   if (!folderPickerSupported()) return null;
   try {
     return (await store.getItem<FolderHandle>(folderKey(user, kind))) || null;
@@ -70,7 +75,7 @@ export const savedFolder = async (user: string, kind: SourceKind): Promise<Folde
   }
 };
 
-export const forgetFolder = async (user: string, kind: SourceKind) => {
+export const forgetFolder = async (user: string, kind: FolderKind) => {
   try {
     await store.removeItem(folderKey(user, kind));
   } catch {
@@ -89,7 +94,7 @@ export const folderPermission = async (handle: FolderHandle, ask: boolean): Prom
   }
 };
 
-const wanted = (kind: SourceKind) => [...SOURCE_FILES[kind].required, ...SOURCE_FILES[kind].optional];
+const wanted = (kind: FolderKind) => [...SOURCE_FILES[kind].required, ...SOURCE_FILES[kind].optional];
 
 /** ¿Son la misma carpeta? (por ejemplo, la del ICI elegida también para el almacén). */
 export const sameFolder = async (a: FolderHandle | null, b: FolderHandle | null) => {
@@ -102,13 +107,13 @@ export const sameFolder = async (a: FolderHandle | null, b: FolderHandle | null)
 };
 
 /** Qué archivos obligatorios faltan. */
-export const missingFiles = (kind: SourceKind, files: SourceFiles) => SOURCE_FILES[kind].required.filter((name) => !files[name]);
+export const missingFiles = (kind: FolderKind, files: SourceFiles) => SOURCE_FILES[kind].required.filter((name) => !files[name]);
 
 /**
  * Busca los archivos en la carpeta elegida o, si tiene una subcarpeta DATOS con ellos, en DATOS
  * (por si se eligió la carpeta del SISMED en vez de DATOS). Sin distinguir mayúsculas.
  */
-export const filesFromFolder = async (handle: FolderHandle, kind: SourceKind): Promise<SourceFiles> => {
+export const filesFromFolder = async (handle: FolderHandle, kind: FolderKind): Promise<SourceFiles> => {
   const names = new Set(wanted(kind));
   const collect = async (dir: DirHandle) => {
     const found: SourceFiles = {};
@@ -130,7 +135,7 @@ export const filesFromFolder = async (handle: FolderHandle, kind: SourceKind): P
 };
 
 /** Reconoce los archivos subidos por su nombre (TMOVIM.DBF, tmovimdet.dbf…). */
-export const filesFromList = (list: Iterable<File>, kind: SourceKind): SourceFiles => {
+export const filesFromList = (list: Iterable<File>, kind: FolderKind): SourceFiles => {
   const names = new Set(wanted(kind));
   const found: SourceFiles = {};
   for (const file of list) {

@@ -46,6 +46,10 @@ export const MODULE_ACTIONS: Partial<Record<AppModule, ModuleAction[]>> = {
     { id: "saveHistory", label: "Guardar y quitar meses del historial", hint: "Solo en su jurisdicción, y nunca el responsable de un establecimiento" },
     { id: "sites", label: "Elegir los establecimientos del análisis", hint: "Solo DIRESA y UNGET, en su jurisdicción" },
   ],
+  PHARMACY_IME: [
+    { id: "edit", label: "Registrar y corregir el IME", hint: "El responsable, su establecimiento; la UNGET, los suyos" },
+    { id: "import", label: "Importar del libro INFOSISMED", hint: "Solo la UNGET, en su jurisdicción" },
+  ],
   GUIDES_REVIEW: [
     { id: "export", label: "Exportar Excel", readOnly: true },
   ],

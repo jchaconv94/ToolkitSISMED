@@ -152,6 +152,9 @@ const CENT = 0.004;
 
 export const totalDebt = (debts: ImeDebt[]) => sum(debts, (d) => d.amount);
 
+/** Lo depositado en un grupo de T6. */
+export const sumDeposits = (depositos: ImeDeposit[]) => sum(depositos, (d) => d.importe);
+
 export const ZERO_BALANCES: ImeBalances = { saldo90: 0, saldo10: 0, reembolsoSis: 0, reembolsoInterv: 0, deudas: [] };
 
 /** Lo que paga cada T6, mes por mes; un T6 sin reparto paga la venta del mes del IME. */

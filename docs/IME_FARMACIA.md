@@ -128,11 +128,24 @@ El pie lleva «Atrás» y «Siguiente»; «Siguiente» no avanza mientras haya a
 ## 5. Plan
 
 1. ~~Análisis del libro, cálculo e importación con pruebas~~ (2026-12-01).
-2. **Prototipo de la pantalla para aprobar** (registro del mes, lista de la UNGET, Anexo 06) antes de construirla.
-3. Tablas en Supabase con su política de sesión (AGENTS.md §5: una tabla nueva sin política queda abierta a internet), quién ve y edita (responsable de su establecimiento, la UNGET lo suyo, el ADMIN todo; la DIRESA no), acciones por rol en `services/moduleActions.ts` y los cinco lugares de un módulo nuevo (AGENTS.md §4). Botón de importar el libro.
-4. Lectura de la carpeta del SISMED: venta valorizada (`VENTA × PRECIO`), consumo SIS (`SIS × PRECIO`) e intervención (`INTERSAN × PRECIO`) del TFORMDET; recetas de TFORMATO (`REC_VTAS`, `REC_SIS`, `REC_INTS`, `REC_EXO`); guías de ingreso del mes de TMOVIM / TMOVIMDET con su referencia (solo SISMED) y valor.
-5. Anexo 06 en PDF, con las tres firmas.
+2. ~~Prototipo de la pantalla~~ (aprobado el 2026-12-01: «sí, empieza a construirlo con Supabase»).
+3. ~~Supabase, módulo y carga del libro~~ (2026-12-01): `supabase/SUPABASE_IME.sql` (tabla `ime_reports`, sin acceso directo; funciones `app_ime_month`, `app_ime_site`, `app_ime_t6_used`, `app_ime_save`, `app_ime_import`), `services/imeStore.ts`, módulo `PHARMACY_IME` con sus acciones «Registrar y corregir» e «Importar del libro INFOSISMED» y el botón de importar en el ⋯ de la UNGET. Probado en un PostgreSQL local con las reglas de quién ve qué y de punta a punta con el libro real.
+4. ~~Lectura del SISMED~~ (2026-12-01): `services/imeSismed.ts` lee de la carpeta DATOS (recordada en este equipo) o de los archivos subidos la venta valorizada (`VENTA × PRECIO`), el consumo SIS (`SIS × PRECIO`) e intervención (`INTERSAN × PRECIO`) del TFORMDET, las recetas de TFORMATO y las guías de ingreso del almacén del mes de TMOVIM / TMOVIMDET (solo las de referencia SISMED).
+5. Anexo 06 en PDF, con las tres firmas, y Excel del mes para la UNGET.
 6. Listo antes de febrero 2027, con tiempo para que los responsables aprendan.
+
+### Puesta en marcha
+
+1. Publicar la web (se hace sola al unir el PR).
+2. Ejecutar `supabase/SUPABASE_IME.sql` en el SQL Editor de Supabase (necesita `SUPABASE_DISPONIBILIDAD_HISTORIAL.sql`, ya aplicado). Sin él, el módulo dice qué archivo falta.
+3. En Administración → Roles, dar el módulo «IME de farmacia» al rol del responsable de farmacia y al de la UNGET.
+4. La UNGET importa el libro INFOSISMED (⋯ → «Importar del libro INFOSISMED»); se puede repetir cuando el libro tenga noviembre y diciembre 2026.
+
+### Cómo funciona
+
+- **El responsable de farmacia** entra directo a su IME del mes que sigue al último guardado (sin pasar del último mes cerrado); la pestaña «Registrados» tiene los anteriores. Primero se lee su SISMED; si el mes anterior no está, se dice cuál falta.
+- **La UNGET** elige el mes y ve sus establecimientos: registrado, del libro o falta, cuánto depositó cada uno, cuánto debe y desde hace cuántos meses. Abre cada IME y lo corrige con el mismo asistente (queda corregido); si falta, lo puede registrar con los archivos del SISMED del establecimiento.
+- **Al guardar**, la base revisa jurisdicción, que el mes esté cerrado, que exista el mes anterior, que no sea un mes del libro y que ningún T6 esté en otro IME; la web manda los saldos recalculados de los meses siguientes.
 
 ### Pendiente
 

@@ -1,13 +1,13 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, ArrowLeft, ArrowRight, Banknote, CheckCircle2, Database, FileText, Landmark, Minus, Pencil, Plus,
-  Receipt, RefreshCw, Save, ShoppingBag, Trash2, Truck, XCircle,
+  AlertTriangle, ArrowLeft, ArrowRight, Banknote, CheckCircle2, FileText, Landmark, Loader2, Minus, Pencil, Plus,
+  Receipt, Save, ShoppingBag, Trash2, Truck, XCircle,
 } from "lucide-react";
 import {
   boletasUsadas, checkBoletas, checkDeposits, checkExpenses, imeMonth, issueFact, monthName, periodLabel, round2, ventasPorBoletas,
-  type ImeBoletas, type ImeDeposit, type ImeExpense, type ImeIssue, type ImePayment, type ImePeriod,
+  type ImeBalances, type ImeBoletas, type ImeDeposit, type ImeExpense, type ImeIssue, type ImeLastBoleta, type ImePayment, type ImePeriod, type ImeResult,
 } from "../services/imeCalc";
-import type { ImeMockMonth } from "../services/imeMock";
+import type { ImeExplanation, ImeSismedData, ImeWebData } from "../services/imeStore";
 import { formatSoles } from "../services/numberFormat";
 import { useModuleHeaderOverride } from "../contexts/ModuleHeaderContext";
 import { ImeSummary } from "./ImeSummary";
@@ -29,8 +29,12 @@ const STEP_LABEL: Record<StepId, string> = {
   revisar: "Enviar",
 };
 
-/** Fecha de hoy en el prototipo (el IME de enero se registra en febrero). */
-const TODAY = "2027-02-05";
+/** Hoy, «2027-02-05», en la hora de este equipo. */
+const todayIso = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const T6_NUMBER = /^\d{4,12}$/;
 
 const fieldClass = "h-12 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-[16px] text-slate-900 outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15";
 
@@ -178,9 +182,26 @@ const Stepper: React.FC<{ steps: StepId[]; current: number }> = ({ steps, curren
  * informático SISMED de la UNGET cuando recibe el informe (decisión del usuario del 2026-12-01:
  * lo corrige ahí y queda corregido, no vuelve a la farmacia).
  */
-export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack?: () => void; embedded?: boolean }> = ({ month, onBack, embedded = false }) => {
-  const { sismed, period, lastBoleta } = month;
-  const editing = month.status === "registrado";
+export interface ImeWizardProps {
+  site: { code: string; name: string };
+  period: ImePeriod;
+  /** Saldos con que cerró el mes anterior. */
+  prev: ImeBalances;
+  lastBoleta: ImeLastBoleta | null;
+  sismed: ImeSismedData;
+  /** El IME ya registrado, para corregirlo. */
+  existing?: ImeWebData;
+  /** Debajo de lo leído del SISMED: cuándo se leyó y «Volver a leer». */
+  sismedNote?: React.ReactNode;
+  /** En qué otro IME está cada número de T6 (número → «noviembre 2026»). */
+  checkT6?: (numbers: string[]) => Promise<Map<string, string>>;
+  onSave: (data: ImeWebData, result: ImeResult) => Promise<void>;
+  onBack?: () => void;
+  embedded?: boolean;
+}
+
+export const ImeWizard: React.FC<ImeWizardProps> = ({ site, period, prev, lastBoleta, sismed, existing, sismedNote, checkT6, onSave, onBack, embedded = false }) => {
+  const editing = Boolean(existing);
   const hadSales = sismed.ventas > 0 || sismed.venta > 0;
   const steps: StepId[] = hadSales ? ["ventas", "boletas", "depositos", "gastos", "revisar"] : ["ventas", "depositos", "gastos", "revisar"];
   const [current, setCurrent] = useState(0);
@@ -188,33 +209,35 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack?: () => void; emb
   const mes = monthName(period);
 
   const [boletas, setBoletas] = useState<ImeBoletas>(() =>
-    month.boletas.rangos.length || !hadSales
-      ? month.boletas
+    existing?.boletas.rangos.length || !hadSales
+      ? existing?.boletas ?? { rangos: [], anuladas: 0 }
       : { rangos: [{ serie: lastBoleta?.serie ?? "", del: lastBoleta ? lastBoleta.al + 1 : 0, al: 0 }], anuladas: 0 },
   );
-  const [editStart, setEditStart] = useState(!lastBoleta);
-  const [deposited, setDeposited] = useState<boolean | null>(month.depositos.length ? true : editing ? false : null);
-  const [depositos, setDepositos] = useState<ImeDeposit[]>(month.depositos);
-  const [spent, setSpent] = useState<boolean | null>(month.gastos.length ? true : editing ? false : null);
-  const [gastos, setGastos] = useState<ImeExpense[]>(month.gastos);
-  const [explanations, setExplanations] = useState<Record<string, string>>({});
+  const [editStart, setEditStart] = useState(!lastBoleta || Boolean(existing));
+  const [deposited, setDeposited] = useState<boolean | null>(existing ? existing.depositos.length > 0 : null);
+  const [depositos, setDepositos] = useState<ImeDeposit[]>(existing?.depositos ?? []);
+  const [spent, setSpent] = useState<boolean | null>(existing ? existing.gastos.length > 0 : null);
+  const [gastos, setGastos] = useState<ImeExpense[]>(existing?.gastos ?? []);
+  const [explanations, setExplanations] = useState<Record<string, string>>(() => Object.fromEntries((existing?.explicaciones ?? []).map((e) => [e.code, e.reason])));
+  const [usedElsewhere, setUsedElsewhere] = useState<Map<string, string>>(new Map());
+  const [saving, setSaving] = useState(false);
 
-  useModuleHeaderOverride(embedded ? null : { title: `${editing ? "Corregir IME" : "IME"} de ${periodLabel(period)}`, subtitle: month.site.name, onBack });
+  useModuleHeaderOverride(embedded ? null : { title: `${editing ? "Corregir IME" : "IME"} de ${periodLabel(period)}`, subtitle: site.name, onBack });
 
   const usedDeposits = useMemo(() => (deposited ? depositos : []), [deposited, depositos]);
   const usedExpenses = useMemo(() => (spent ? gastos : []), [spent, gastos]);
   const result = useMemo(
-    () => imeMonth(month.prev, {
+    () => imeMonth(prev, {
       depositos: usedDeposits, ventaSismed: sismed.venta, consumoSis: sismed.sis, consumoInterv: sismed.interv,
       exoneracion90: 0, exoneracion10: 0, guias: sismed.guias, gastos: usedExpenses, fondos: [],
     }, period),
-    [month.prev, usedDeposits, usedExpenses, sismed, period],
+    [prev, usedDeposits, usedExpenses, sismed, period],
   );
 
   const boletaIssues = useMemo(() => (hadSales ? checkBoletas(boletas, sismed.ventas, lastBoleta) : []), [hadSales, boletas, sismed.ventas, lastBoleta]);
   const depositIssues = useMemo(
-    () => (deposited === null ? [] : checkDeposits(usedDeposits, period, result.deuda, { today: TODAY })),
-    [deposited, usedDeposits, period, result.deuda],
+    () => (deposited === null ? [] : checkDeposits(usedDeposits, period, result.deuda, { today: todayIso(), usedElsewhere })),
+    [deposited, usedDeposits, period, result.deuda, usedElsewhere],
   );
   const expenseIssues = useMemo(() => checkExpenses(usedExpenses, period, result.bloque10.disponible), [usedExpenses, period, result.bloque10.disponible]);
 
@@ -233,6 +256,36 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack?: () => void; emb
   };
   const blocked = pending(step);
   const allExplained = [...boletaIssues, ...depositIssues, ...expenseIssues].filter((i) => i.level === "explain");
+
+  // Un T6 que ya está en otro IME se avisa mientras se escribe (lo confirma el servidor al guardar).
+  const t6Key = usedDeposits.map((d) => d.numero.trim()).filter((n) => T6_NUMBER.test(n)).sort().join(",");
+  useEffect(() => {
+    if (!checkT6 || !t6Key) { setUsedElsewhere(new Map()); return; }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      checkT6(t6Key.split(",")).then((found) => { if (!cancelled) setUsedElsewhere(found); }).catch(() => undefined);
+    }, 400);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [checkT6, t6Key]);
+
+  const save = async () => {
+    const explicaciones: ImeExplanation[] = allExplained.map((i) => ({ code: i.code, message: issueFact(i), reason: explanations[i.code] ?? "" }));
+    const data: ImeWebData = {
+      kind: "web",
+      boletas: hadSales ? boletas : { rangos: [], anuladas: 0 },
+      depositos: usedDeposits,
+      gastos: usedExpenses,
+      fondos: existing?.fondos ?? [],
+      sismed,
+      explicaciones,
+    };
+    setSaving(true);
+    try {
+      await onSave(data, result);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const explain = (code: string, text: string) => setExplanations((e) => {
     const next = { ...e };
@@ -278,7 +331,7 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack?: () => void; emb
 
   return (
     <div className="mx-auto max-w-3xl pb-28 md:pb-8">
-      {!embedded && <p className="mb-1 text-[13px] font-bold uppercase tracking-wider text-slate-400">{month.site.name} · {month.site.code}</p>}
+      {!embedded && <p className="mb-1 text-[13px] font-bold uppercase tracking-wider text-slate-400">{site.name} · {site.code}</p>}
       {editing && <p className="mb-4 flex items-center gap-2 text-[14px] font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" />Este IME ya está registrado. Si hay un error, corríjalo y guarde.</p>}
       <Stepper steps={steps} current={current} />
 
@@ -298,12 +351,7 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack?: () => void; emb
               <Fact icon={<Truck />} title={`Le llegaron ${sismed.guias.length} guías del almacén`} detail={`por ${formatSoles(result.guias)} (solo guías SISMED)`} />
             </div>
           </Card>
-          <div className="mt-4 flex flex-wrap items-center gap-2 text-[13px] text-slate-500">
-            <Database className="h-4 w-4 text-teal-600" />
-            Leído del SISMED hoy a las 09:12.
-            <button type="button" className="inline-flex items-center gap-1 font-bold text-teal-700 underline"><RefreshCw className="h-3.5 w-3.5" />Volver a leer</button>
-          </div>
-          <p className="mt-3 rounded-xl bg-slate-100 px-4 py-3 text-[14px] text-slate-600">¿Algo no está bien? Corríjalo en el SISMED y toque «Volver a leer».</p>
+          {sismedNote}
         </>
       )}
 
@@ -350,7 +398,11 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack?: () => void; emb
               {" "}El SISMED tiene <b>{sismed.ventas}</b>{ventasPorBoletas(boletas) === sismed.ventas ? " ✓ coinciden." : "."}
             </div>
           )}
-          <Issues issues={boletaIssues} explanations={explanations} onExplain={explain} />
+          <Issues
+            issues={boletaIssues.filter((issue) => !(issue.code.startsWith("boletas-numero-") && !(boletas.rangos[Number(issue.code.split("-").pop())]?.al > 0)))}
+            explanations={explanations}
+            onExplain={explain}
+          />
           <button type="button" onClick={() => setBoletas((b) => ({ ...b, rangos: [...b.rangos, { serie: "", del: 0, al: 0 }] }))} className="mt-4 inline-flex items-center gap-1.5 text-[14px] font-bold text-teal-700">
             <Plus className="h-4 w-4" />También usé boletas de otra serie
           </button>
@@ -544,13 +596,15 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack?: () => void; emb
           {blocked && <p className="hidden min-w-0 flex-1 text-right text-[14px] font-semibold text-amber-700 sm:block">{blocked}</p>}
           <button
             type="button"
-            disabled={Boolean(blocked)}
-            onClick={() => (step === "revisar" ? onBack?.() : setCurrent((c) => c + 1))}
+            disabled={Boolean(blocked) || saving}
+            onClick={() => (step === "revisar" ? void save() : setCurrent((c) => c + 1))}
             className={`ml-auto inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl px-6 text-[16px] font-bold sm:flex-none ${
               blocked ? "bg-slate-200 text-slate-400" : "bg-teal-600 text-white hover:bg-teal-700"
             }`}
           >
-            {step === "revisar" ? <><Save className="h-5 w-5" />{editing ? "Guardar cambios" : "Guardar IME"}</> : <>Siguiente<ArrowRight className="h-5 w-5" /></>}
+            {step === "revisar"
+              ? <>{saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-5 w-5" />}{saving ? "Guardando…" : editing ? "Guardar cambios" : "Guardar IME"}</>
+              : <>Siguiente<ArrowRight className="h-5 w-5" /></>}
           </button>
         </div>
         {blocked && <p className="bg-amber-50 px-4 pb-2 text-center text-[13px] font-semibold text-amber-800 sm:hidden">{blocked}</p>}
