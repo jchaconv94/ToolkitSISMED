@@ -41,7 +41,8 @@ const values = (sheet: { getRow: (n: number) => { values: unknown } }, row: numb
 describe("Excel de Revisión de guías", () => {
   it("resumen con las columnas de la hoja CONTROL, detalle por producto, lotes y guías del mes", () => {
     const workbook = buildGuidesReviewWorkbook(input);
-    expect(workbook.worksheets.map((s) => s.name)).toEqual(["Resumen", "Detalle", "Lotes", "Guías de salida"]);
+    // Sin el stock del ICI del mes, sin sus hojas.
+    expect(workbook.worksheets.map((s) => s.name)).toEqual(["Resumen", "Detalle", "Lotes", "Guías del almacén", "Guías valorizadas"]);
     const resumen = workbook.getWorksheet("Resumen")!;
     expect(values(resumen, 4)).toEqual(["Microred", "Código", "Establecimiento", "Nº guías", "Salida med", "Ingreso med", "Completo", "Incompleto", "No ingresó", "Sobra", "Sin guía", "Revisión", "Detalle faltante", "Detalle no ingresado", "Observados"]);
     expect(values(resumen, 5)).toEqual(["SAN RAFAEL", "06516", "P.S. LA LIBERTAD", 1, 2, 3, 1, 0, 0, 1, 1, "Con diferencias", "", "", 1]);
@@ -56,13 +57,23 @@ describe("Excel de Revisión de guías", () => {
     const lotes = workbook.getWorksheet("Lotes")!;
     expect(lotes.rowCount).toBe(4 + 5);
     expect(values(lotes, 7)).toEqual(["06516", "P.S. LA LIBERTAD", "19422", "Producto 19422", "L9", 0, 5, 5, "Sin guía", "Sobra"]);
-    expect(workbook.getWorksheet("Guías de salida")!.rowCount).toBe(4 + 3);
+    const guides = workbook.getWorksheet("Guías del almacén")!;
+    expect(guides.rowCount).toBe(4 + 3);
+    expect(values(guides, 4)).toEqual(["Fecha registro", "Guía", "Código EESS", "Establecimiento", "Código producto", "Medicamento", "Lote", "Cantidad", "Valor (S/)", "Referencia", "Concepto", "Estado en el ICI"]);
+    expect(values(guides, 6).slice(1)).toEqual(["0001552", "06516", "P.S. LA LIBERTAD", "19422", "Producto 19422", "L2", 10, "", "", "04", "Sobra"]);
+    expect(values(guides, 7).slice(-1)).toEqual(["Sin ICI del mes"]);
+  });
+
+  it("las guías del almacén con su referencia y su valor, como el reporte del Toolkit", () => {
+    const lines = [{ ...line("06516", "0001552", "19421", "L1", 20), reference: "SISMED", total: 12.5 }];
+    const guides = buildGuidesReviewWorkbook({ ...input, lines }).getWorksheet("Guías del almacén")!;
+    expect(values(guides, 5).slice(6)).toEqual(["L1", 20, 12.5, "SISMED", "04", "Completo"]);
   });
 
   it("con `only`, solo ese establecimiento y sus guías", () => {
     const workbook = buildGuidesReviewWorkbook({ ...input, only: "06519" });
     expect(workbook.getWorksheet("Resumen")!.rowCount).toBe(5);
-    expect(workbook.getWorksheet("Guías de salida")!.rowCount).toBe(5);
+    expect(workbook.getWorksheet("Guías del almacén")!.rowCount).toBe(5);
     expect(String(workbook.getWorksheet("Resumen")!.getCell("A2").value)).toContain("C.S. NUEVO LIMA (06519)");
   });
 

@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, Download, Loader2, PackageCheck, PackageMinus, PackagePlus, PackageX, PenLine, RefreshCw } from "lucide-react";
-import { ResponsiveDialog, dialogSecondaryButton } from "./ui/ResponsiveDialog";
-import { GuidesReviewExcelMenu } from "./GuidesReviewExcelMenu";
+import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
 import { EmptyState, KpiCard, KpiStrip, StatusChip, TableSearch, UnderlineTabs, toneDotClass, useTableSort, type Tone } from "./ui/kit";
 import { CustomSelect } from "./ui/CustomSelect";
 import { SortableTableHead, useFloatingTableHead, type SortableHeadColumn } from "./ui/FloatingTableHead";
@@ -320,9 +319,8 @@ export const GuidesReviewDetail: React.FC<{
   notes: ReviewNotes;
   onNote: (keys: string[], text: string) => void;
   suggestions: string[];
+  /** El Excel del establecimiento: revisión, guías del almacén y stock de su ICI del mes. */
   onExport?: (item: ReviewItem) => Promise<void>;
-  /** Excel de stock del establecimiento: el saldo de su ICI del mes, consolidado y por lote. */
-  onExportStock?: (item: ReviewItem) => Promise<void>;
   /**
    * Reporte de guías de salida detallado por lote (las columnas del «Reporte de Guías» del Toolkit
    * de escritorio), con las líneas que muestra la pestaña: su búsqueda y su orden.
@@ -335,7 +333,7 @@ export const GuidesReviewDetail: React.FC<{
   guideDetailsOutdated?: "folder" | "files" | null;
   onRereadWarehouse?: () => Promise<void>;
   onChangeSources?: () => void;
-}> = ({ items, index, onIndex, onClose, productName, monthLabel, isDesktop, lines, notes, onNote, suggestions, onExport, onExportStock, onExportGuides, guideDetailsOutdated, onRereadWarehouse, onChangeSources }) => {
+}> = ({ items, index, onIndex, onClose, productName, monthLabel, isDesktop, lines, notes, onNote, suggestions, onExport, onExportGuides, guideDetailsOutdated, onRereadWarehouse, onChangeSources }) => {
   const item = items[index];
   const site = item.site;
   const noIci = !site.iciCode;
@@ -345,7 +343,6 @@ export const GuidesReviewDetail: React.FC<{
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize("revision-guias-detalle", 10);
   const [exporting, setExporting] = useState(false);
-  const [exportingStock, setExportingStock] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [draft, setDraft] = useState("");
   /** Producto abierto (su posición en la lista de la tabla), o null para ver la lista. */
@@ -580,15 +577,6 @@ export const GuidesReviewDetail: React.FC<{
       setExportingGuides(false);
     }
   };
-  const exportStock = async () => {
-    if (!onExportStock) return;
-    setExportingStock(true);
-    try {
-      await onExportStock(item);
-    } finally {
-      setExportingStock(false);
-    }
-  };
   const exportExcel = async () => {
     if (!onExport) return;
     setExporting(true);
@@ -645,19 +633,17 @@ export const GuidesReviewDetail: React.FC<{
       ) : (
         <>
           <button type="button" onClick={onClose} className={dialogSecondaryButton}>Cerrar</button>
-          {(onExportStock || onExport) && (
-            <GuidesReviewExcelMenu
-              up
-              label="Descargar Excel"
-              scope="de este establecimiento"
-              busy={exporting ? "review" : exportingStock ? "stock" : null}
-              disabled={{
-                ...(onExport ? {} : { review: "Sin permiso para exportar." }),
-                ...(!onExportStock ? { stock: "Sin permiso para exportar." } : noIci ? { stock: `Falta importar su ICI de ${monthLabel.toLowerCase()}: sin él no se sabe su stock.` } : {}),
-              }}
-              onChoose={(choice) => void (choice === "review" ? exportExcel() : exportStock())}
-              className="min-w-0 flex-1 md:ml-auto md:flex-none"
-            />
+          {onExport && (
+            <button
+              type="button"
+              onClick={() => void exportExcel()}
+              disabled={exporting}
+              title="Revisión, guías del almacén y stock de su ICI del mes, en un solo archivo"
+              className={`${dialogPrimaryButton} min-w-0 flex-1 md:ml-auto md:flex-none`}
+            >
+              {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {exporting ? "Preparando…" : "Descargar Excel"}
+            </button>
           )}
         </>
       )}

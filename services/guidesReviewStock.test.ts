@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { openDbf } from "./dbfFile";
 import { buildDbf, type DbfFieldSpec } from "./dbfTestUtils";
-import { STOCK_MONTHS, readIci, referenceGroup, similarity, siteStock, stockByProduct, stockOwner, type GuideSummary, type StockLot } from "./guidesReview";
-import { buildStockWorkbook, stockFileName } from "./guidesReviewExport";
+import { STOCK_MONTHS, readIci, referenceGroup, similarity, siteStock, stockByProduct, stockOwner, type GuideLine, type ReviewSite, type StockLot } from "./guidesReview";
+import { buildGuidesReviewWorkbook, type GuidesReviewExportInput } from "./guidesReviewExport";
 import { loadIciStock } from "./guidesReviewLoad";
 
 // TFORMDET del SISMED del ICI con el saldo final de cada lote (solo los campos que se leen).
@@ -19,6 +19,26 @@ const asFile = (bytes: Uint8Array) => new File([bytes as Uint8Array<ArrayBuffer>
 
 const lot = (pharmacy: string, product: string, lotNumber: string, stock: number, extra: Partial<StockLot> = {}): StockLot =>
   ({ pharmacy, product, lot: lotNumber, expiry: "", regSan: "", supply: "", funding: "", price: 0, stock, moves: {}, ...extra });
+
+// El Excel de la revisión con todo: un establecimiento revisado sin diferencias (sin ICI si no tiene stock).
+const reviewSite = (destination: string, iciCode: string | null): ReviewSite =>
+  ({ destination, iciCode, guides: [], rows: [], counts: { short: 0, notReceived: 0, extra: 0, notSent: 0, complete: 0 }, differences: 0, sentProducts: 0, receivedProducts: 0 });
+type FullSite = { code: string; name: string; lots: StockLot[] | null };
+const fullWorkbook = (sites: FullSite[], lines: GuideLine[] = [], extra: Partial<GuidesReviewExportInput> = {}) => {
+  const lots = new Map(sites.map((s) => [s.code, s.lots]));
+  return buildGuidesReviewWorkbook({
+    warehouseName: "ALM. ANEXO BELLAVISTA",
+    warehouseCode: "030S05",
+    monthLabel: "Noviembre 2026",
+    generatedAt: new Date(2026, 11, 1, 9, 30),
+    productName: (code) => ({ "19421": "PARACETAMOL 500 mg TAB", "11302": "IBUPROFENO 400 mg TAB" } as Record<string, string>)[code] ?? code,
+    sites: sites.map((s) => ({ site: reviewSite(s.code, s.lots ? s.code : null), name: s.name, microred: "Bellavista" })),
+    lines,
+    stock: (site) => lots.get(site.destination) ?? null,
+    ...extra,
+  });
+};
+const SHEETS = ["Resumen", "Detalle", "Lotes", "Guías del almacén", "Guías valorizadas", "Stock consolidado", "Stock detallado"];
 
 describe("Revisión de guías: saldo de cada lote del ICI", () => {
   it("lee cada lote con sus movimientos del mes y su saldo final", () => {
@@ -102,24 +122,22 @@ describe("Revisión de guías: de qué establecimiento es cada saldo", () => {
   });
 });
 
-describe("Revisión de guías: Excel de stock", () => {
-  const productName = (code: string) => ({ "19421": "PARACETAMOL 500 mg TAB", "11302": "IBUPROFENO 400 mg TAB" } as Record<string, string>)[code] ?? code;
-  const base = { warehouseName: "ALM. ANEXO BELLAVISTA", warehouseCode: "030S05", monthLabel: "Noviembre 2026", generatedAt: new Date(2026, 11, 1, 9, 30), productName };
+describe("Revisión de guías: el stock en el mismo Excel", () => {
   const values = (sheet: { getRow: (n: number) => { values: unknown } }, row: number) => (sheet.getRow(row).values as unknown[]).slice(1);
 
   it("de un establecimiento: la tabla desde la fila 1, consolidado por producto y el ICI de cada lote", () => {
-    const workbook = buildStockWorkbook({ ...base, sites: [{ code: "06516", name: "P.S. La Libertad", microred: "Bellavista", lots: [
+    const workbook = fullWorkbook([{ code: "06516", name: "P.S. La Libertad", lots: [
       lot("06516", "19421", "L1", 100, { expiry: "2027-03-31", regSan: "EN-01234", supply: "N", funding: "1", price: 0.35, moves: { SALDO: 90, INGRE: 30, REINGRE: 5, SIS: 25, TOTAL: 25 } }),
       lot("06516", "19421", "L2", 20, { moves: { INGRE: 20 } }),
       lot("06516", "11302", "L3", 5, { moves: { SALDO: 5 } }),
       lot("06516", "11302", "L4", 0, { moves: { SALDO: 8, DISTRI: 8, TOTAL: 8 } }),
-    ] }] });
-    expect(workbook.worksheets.map((s) => s.name)).toEqual(["Consolidado", "Detallado", "Guías valorizadas"]);
-    const consolidated = workbook.getWorksheet("Consolidado")!;
+    ] }]);
+    expect(workbook.worksheets.map((s) => s.name)).toEqual(SHEETS);
+    const consolidated = workbook.getWorksheet("Stock consolidado")!;
     expect(values(consolidated, 1)).toEqual(["Código SISMED", "Descripción", "Stock actual"]);
     expect(values(consolidated, 2)).toEqual(["11302", "IBUPROFENO 400 mg TAB", 5]);
     expect(values(consolidated, 3)).toEqual(["19421", "PARACETAMOL 500 mg TAB", 120]);
-    const detail = workbook.getWorksheet("Detallado")!;
+    const detail = workbook.getWorksheet("Stock detallado")!;
     const head = values(detail, 1) as string[];
     expect(head.slice(0, 8)).toEqual(["Código SISMED", "Descripción", "Lote", "Vencimiento", "Reg. sanitario", "Tip. sum.", "F. finan.", "Precio (S/)"]);
     expect(head.slice(8, 11)).toEqual(["Saldo mes anterior", "Ingresos", "Reingresos"]);
@@ -135,23 +153,25 @@ describe("Revisión de guías: Excel de stock", () => {
     expect([l4[2], at(l4, "Distribución"), at(l4, "Saldo fin. disponible")]).toEqual(["L4", 8, 0]);
   });
 
-  it("de todos: con el establecimiento y la farmacia, y aparte los que no tienen ICI del mes", () => {
-    const workbook = buildStockWorkbook({ ...base, pharmacyName: (code) => (code === "06502F02" ? "Farmacia de emergencia" : ""), sites: [
-      { code: "06502", name: "Hospital II-E Bellavista", microred: "Bellavista", lots: [lot("06502F01", "19421", "A", 10), lot("06502F02", "19421", "B", 4)] },
-      { code: "06519", name: "C.S. Nuevo Lima", microred: "Bellavista", lots: null },
-    ] });
-    expect(workbook.worksheets.map((s) => s.name)).toEqual(["Consolidado", "Detallado", "Guías valorizadas", "Sin ICI del mes"]);
-    expect(values(workbook.getWorksheet("Consolidado")!, 2)).toEqual(["06502", "Hospital II-E Bellavista", "Bellavista", "19421", "PARACETAMOL 500 mg TAB", 14]);
-    const detail = workbook.getWorksheet("Detallado")!;
+  it("de todos: con el establecimiento y la farmacia; los que no tienen ICI del mes solo en el Resumen", () => {
+    const workbook = fullWorkbook([
+      { code: "06502", name: "Hospital II-E Bellavista", lots: [lot("06502F01", "19421", "A", 10), lot("06502F02", "19421", "B", 4)] },
+      { code: "06519", name: "C.S. Nuevo Lima", lots: null },
+    ], [], { pharmacyName: (code) => (code === "06502F02" ? "Farmacia de emergencia" : "") });
+    expect(workbook.worksheets.map((s) => s.name)).toEqual(SHEETS);
+    const consolidated = workbook.getWorksheet("Stock consolidado")!;
+    expect(values(consolidated, 2)).toEqual(["06502", "Hospital II-E Bellavista", "Bellavista", "19421", "PARACETAMOL 500 mg TAB", 14]);
+    expect(consolidated.rowCount).toBe(2);
+    const detail = workbook.getWorksheet("Stock detallado")!;
     expect(values(detail, 1).slice(0, 5)).toEqual(["Código EESS", "Establecimiento", "Microred", "Cód. farmacia", "Farmacia"]);
     expect(values(detail, 3).slice(3, 5)).toEqual(["06502F02", "Farmacia de emergencia"]);
-    expect(values(workbook.getWorksheet("Sin ICI del mes")!, 1)).toEqual(["Código EESS", "Establecimiento", "Microred"]);
-    expect(values(workbook.getWorksheet("Sin ICI del mes")!, 2)).toEqual(["06519", "C.S. Nuevo Lima", "Bellavista"]);
+    expect(values(workbook.getWorksheet("Resumen")!, 6).slice(1, 3).concat(values(workbook.getWorksheet("Resumen")!, 6)[11])).toEqual(["06519", "C.S. Nuevo Lima", "Sin ICI del mes"]);
   });
 
-  it("nombra el archivo como el de la revisión, sin tildes", () => {
-    expect(stockFileName("030S05", "202611")).toBe("Stock_030S05_2026-11.xlsx");
-    expect(stockFileName("030S05", "202611", "06516 P.S. La Libertad")).toBe("Stock_030S05_2026-11_06516_P_S_La_Libertad.xlsx");
+  it("sin el ICI del mes leído (o sin ICI en ninguno), el Excel sale sin las hojas de stock", () => {
+    const sites = [{ code: "06516", name: "P.S. La Libertad", lots: [lot("06516", "19421", "L1", 5)] }];
+    expect(fullWorkbook(sites, [], { stock: undefined }).worksheets.map((s) => s.name)).toEqual(SHEETS.slice(0, 5));
+    expect(fullWorkbook([{ code: "06519", name: "C.S. Nuevo Lima", lots: null }]).worksheets.map((s) => s.name)).toEqual(SHEETS.slice(0, 5));
   });
 });
 
@@ -180,18 +200,19 @@ describe("Revisión de guías: de qué es cada guía, por su referencia", () => 
 });
 
 describe("Revisión de guías: hoja de guías valorizadas", () => {
-  const productName = (code: string) => code;
-  const base = { warehouseName: "ALM. ANEXO BELLAVISTA", warehouseCode: "030S05", monthLabel: "Noviembre 2026", generatedAt: new Date(2026, 11, 1), productName };
-  const guide = (number: string, reference: string, total: number | null, date = "2026-11-10"): GuideSummary => ({ guide: number, date, reference, products: 3, lines: 4, total });
   const values = (sheet: { getRow: (n: number) => { values: unknown } }, row: number) => (sheet.getRow(row).values as unknown[]).slice(1);
+  // Una línea por guía: el monto de la guía es la suma de sus líneas (`guideSummaries`).
+  const line = (destination: string, guide: string, reference: string, total: number, date = "2026-11-10"): GuideLine =>
+    ({ date, month: "202611", guide, destination, concept: "04", product: "19421", lot: "L1", quantity: 10, reference, total });
 
   it("primero SISMED, luego Estrategia y Transferencias, con el total de cada una y el general", () => {
-    const workbook = buildStockWorkbook({ ...base, sites: [{ code: "06516", name: "P.S. La Libertad", microred: "Bellavista", lots: [], guides: [
-      guide("0001601", "TRANSF. DEL P.S. CUZCO", 50),
-      guide("0001602", "ESTRATEGIA", 120.5),
-      guide("0001603", "SISMED", 300),
-      guide("0001604", "SISMED", 99.5, "2026-11-20"),
-    ] }] });
+    const workbook = fullWorkbook([{ code: "06516", name: "P.S. La Libertad", lots: [] }], [
+      line("06516", "0001601", "TRANSF. DEL P.S. CUZCO", 50),
+      line("06516", "0001602", "ESTRATEGIA", 120.5),
+      line("06516", "0001603", "SISMED", 200),
+      line("06516", "0001603", "SISMED", 100),
+      line("06516", "0001604", "SISMED", 99.5, "2026-11-20"),
+    ]);
     const sheet = workbook.getWorksheet("Guías valorizadas")!;
     expect(values(sheet, 1)).toEqual(["Tipo", "Mes emitido", "Fecha", "N° de guía", "Referencia", "Productos", "Monto (S/)"]);
     expect([2, 3, 4, 5].map((r) => [values(sheet, r)[0], values(sheet, r)[3], values(sheet, r)[6]])).toEqual([
@@ -212,10 +233,10 @@ describe("Revisión de guías: hoja de guías valorizadas", () => {
   });
 
   it("con todos: el establecimiento en cada guía, y sin grupos vacíos", () => {
-    const workbook = buildStockWorkbook({ ...base, sites: [
-      { code: "06516", name: "P.S. La Libertad", microred: "Bellavista", lots: [], guides: [guide("0001603", "SISMED", 300)] },
-      { code: "06519", name: "C.S. Nuevo Lima", microred: "Bellavista", lots: null, guides: [guide("0001610", "sismed", 10)] },
-    ] });
+    const workbook = fullWorkbook([
+      { code: "06516", name: "P.S. La Libertad", lots: [] },
+      { code: "06519", name: "C.S. Nuevo Lima", lots: null },
+    ], [line("06516", "0001603", "SISMED", 300), line("06519", "0001610", "sismed", 10)]);
     const sheet = workbook.getWorksheet("Guías valorizadas")!;
     expect(values(sheet, 1).slice(0, 3)).toEqual(["Tipo", "Código EESS", "Establecimiento"]);
     // Por nombre del establecimiento dentro de cada tipo.
