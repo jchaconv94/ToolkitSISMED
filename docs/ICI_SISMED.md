@@ -160,7 +160,7 @@ Hojas del libro, en este orden: **ICI**, **Vencimientos**, **Alertas de farmacia
 
 1. ~~Ajustar el diseño hasta aprobarlo~~ (aprobado el 2026-10-19).
 2. ~~Toolkit de escritorio, herramienta **«Generar ICI»**~~: publicada en el **Toolkit 2.3.11** (2026-10-19, Toolkit-OGM PR #36): ICI por farmacia y consolidado con un clic, en Excel y PDF, leyendo TFORMDET, TFORMATO y TMOVIM (`toolskit/ici_data.py`, `ici_excel.py`, `ici_pdf.py`, `tools/generar_ici_tool.py`, pruebas en `tests/test_ici.py`). Comprobado con el TFORMDET real de agosto del hospital (mismas cifras que el prototipo); **falta probarlo con el SISMED completo del hospital** (TMOVIM: descuento exacto entre farmacias, concepto 35, guías por referencia, correcciones y recetas diarias). Versiones: 2.3.11 (primera), 2.3.12 (PDF con encabezados, ventana de guardar, guías por referencia); 2.3.13 (correcciones por lo que cambió, otros ingresos detallados, recetas diarias, PDF más grande; Toolkit-OGM PR #38). Pendiente de este punto: el TFORMDET exportado con las columnas y hojas nuevas.
-3. Toolkit web: el mismo ICI desde el archivo, sin internet.
+3. Toolkit web: el mismo ICI desde el archivo, sin internet. Pendiente. Mientras tanto, desde el 2026-12-01 **Revisión de guías** descarga el ICI de cada establecimiento en PDF **con el formato del SISMED** (no con el diseño de §6; pedido del usuario: «así como se descarga desde el SISMED»), del TFORMDET, MPRODUCTO y TFORMATO del SISMED del ICI: `services/iciPdf.ts`, reglas en docs/REVISION_GUIAS.md.
 4. Formato para puestos comunales.
 5. IME (plan aparte).
 6. Revisión de guías de ingreso (herramienta aparte).

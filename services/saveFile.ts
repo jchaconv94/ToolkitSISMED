@@ -38,7 +38,9 @@ export const chooseSaveTarget = async (suggestedName: string): Promise<SaveTarge
   try {
     const handle = await picker({
       suggestedName,
-      types: extension === ".xlsx" ? [{ description: "Libro de Excel", accept: { [XLSX_TYPE]: [".xlsx"] } }] : undefined,
+      types: extension === ".xlsx" ? [{ description: "Libro de Excel", accept: { [XLSX_TYPE]: [".xlsx"] } }]
+        : extension === ".pdf" ? [{ description: "Documento PDF", accept: { "application/pdf": [".pdf"] } }]
+        : undefined,
     });
     return {
       via: "picker",

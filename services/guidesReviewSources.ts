@@ -17,7 +17,8 @@ export const SOURCE_FILES: Record<SourceKind, { required: string[]; optional: st
   warehouse: { required: ["TMOVIM.DBF", "TMOVIMDET.DBF"], optional: ["MALMACEN.DBF", "MPRODUCTO.DBF"] },
   // MPRODUCTO del SISMED del ICI: el catálogo del almacén solo trae lo que el almacén maneja, y
   // un producto que el establecimiento ingresó sin guía salía sin nombre (2026-11-05).
-  ici: { required: ["TFORMDET.DBF"], optional: ["MPRODUCTO.DBF"] },
+  // TFORMATO: las recetas del mes de cada farmacia, para el ICI en PDF (2026-12-01).
+  ici: { required: ["TFORMDET.DBF"], optional: ["MPRODUCTO.DBF", "TFORMATO.DBF"] },
 };
 
 /** Archivos encontrados por nombre en mayúsculas («TMOVIM.DBF»). */
@@ -182,8 +183,9 @@ export const uploadProblem = (kind: SourceKind, names: string[]): string | null 
  * 3: el valor de cada línea (`MOVTOTAL`), para el total de cada guía (2026-11-06).
  * 4: el saldo de cada lote al cierre del mes (`STOCK_FIN`), para el Excel de stock (2026-12-01).
  * 5: los movimientos de cada lote del ICI (`moves`), para su trazabilidad en ese Excel (2026-12-01).
+ * 6: las recetas (`TFORMATO`) y la descripción y unidad de cada producto, para el ICI en PDF (2026-12-01).
  */
-export const COPY_VERSION = 5;
+export const COPY_VERSION = 6;
 const MIN_COPY_VERSION = 1;
 
 export interface SourceCopy {

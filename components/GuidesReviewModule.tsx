@@ -6,8 +6,8 @@ import {
   CheckCircle2,
   ChevronRight,
   FileSpreadsheet,
+  FileText,
   FolderOpen,
-  Download,
   Loader2,
   MoreHorizontal,
   RefreshCw,
@@ -20,8 +20,9 @@ import { useAuth } from "../contexts/AuthContext";
 import { api } from "../services/api";
 import { formatNumber } from "../services/numberFormat";
 import { monthFull } from "../services/availabilityExport";
-import { GUIDE_STATE_ORDER, guideSummaries, looksLikeWarehouse, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type GuideSummary, type ReviewSite, type StockLot } from "../services/guidesReview";
-import { buildGuidesReviewWorkbook, guidesReviewFileName, siteCode, buildGuideReportWorkbook, guideReportFileName } from "../services/guidesReviewExport";
+import { GUIDE_STATE_ORDER, looksLikeWarehouse, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type IciProduct, type ReviewSite, type StockLot } from "../services/guidesReview";
+import { buildGuidesReviewWorkbook, guidesReviewFileName, siteCode } from "../services/guidesReviewExport";
+import { buildIciPdf, iciPdfFileName, type IciPdfSection } from "../services/iciPdf";
 import type { IciSource, SourceData, WarehouseSource } from "../services/guidesReviewLoad";
 import { applyNote, loadNotes, loadRecentNotes, noteKey, rememberNote, saveNotes, saveRecentNotes, suggestedNotes, type ReviewNotes } from "../services/guidesReviewNotes";
 import { loadSource, loadStockMonth } from "../services/guidesReviewClient";
@@ -209,7 +210,7 @@ export const GuidesReviewModule: React.FC = () => {
   const [uploadMode, setUploadMode] = useState(!pickerSupported);
   const [view, setView] = useState<"load" | "results">("load");
   const [month, setMonth] = useState("");
-  const [registry, setRegistry] = useState<Map<string, { name: string; microred: string }>>(new Map());
+  const [registry, setRegistry] = useState<Map<string, { name: string; microred: string; red: string }>>(new Map());
 
   /** La última carpeta de cada tarjeta, para notar si se eligió la misma para las dos. */
   const folders = useRef<Record<SourceKind, FolderHandle | null>>({ warehouse: null, ici: null });
@@ -444,14 +445,20 @@ export const GuidesReviewModule: React.FC = () => {
     if (!latest.current.warehouse || !latest.current.ici) setView("load");
   }, [refreshFolder]);
 
-  // Nombre y microred del registro de Establecimientos (con su copia sin internet).
+  // Nombre, microred y red (su UNGET, para el ICI en PDF) del registro de Establecimientos (con
+  // su copia sin internet).
   useEffect(() => {
     let cancelled = false;
-    Promise.all([api.getFacilities(), api.getMicroredes().catch(() => [])])
-      .then(([facilities, microredes]) => {
+    Promise.all([api.getFacilities(), api.getMicroredes().catch(() => []), api.getUngets().catch(() => [])])
+      .then(([facilities, microredes, ungets]) => {
         if (cancelled) return;
-        const mr = new Map(microredes.map((m) => [m.id, (m.name || "").trim()]));
-        setRegistry(new Map(facilities.map((f) => [String(f.code).trim(), { name: f.name, microred: (f.microredId && mr.get(f.microredId)) || "" }])));
+        const mr = new Map(microredes.map((m) => [m.id, m]));
+        const ug = new Map(ungets.map((u) => [u.id, (u.name || "").trim()]));
+        setRegistry(new Map(facilities.map((f) => {
+          const m = f.microredId ? mr.get(f.microredId) : undefined;
+          const unget = f.ungetId || m?.ungetId;
+          return [String(f.code).trim(), { name: f.name, microred: (m?.name || "").trim(), red: (unget && ug.get(unget)) || "" }];
+        })));
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
@@ -510,6 +517,13 @@ export const GuidesReviewModule: React.FC = () => {
   // El catálogo del almacén solo trae lo que el almacén maneja; lo ingresado sin guía toma el
   // nombre del catálogo del SISMED del ICI.
   const productName = useCallback((code: string) => products?.get(code) || iciProducts?.get(code) || code, [products, iciProducts]);
+  // Descripción y unidad de consumo para el ICI en PDF: primero el catálogo del SISMED del ICI.
+  const iciCatalog = iciData?.catalog;
+  const warehouseCatalog = warehouseData?.catalog;
+  const productInfo = useCallback(
+    (code: string): IciProduct => iciCatalog?.get(code) || warehouseCatalog?.get(code) || { description: productName(code), unit: "" },
+    [iciCatalog, warehouseCatalog, productName],
+  );
 
   const isWarehouse = useCallback((code: string) => {
     const type = places?.get(code)?.type || "";
@@ -587,33 +601,6 @@ export const GuidesReviewModule: React.FC = () => {
   const monthLabel = month ? monthText(month) : "";
 
   /* ---------------------------------------------------------------- Exportar */
-
-  /**
-   * Reporte de guías de salida de un establecimiento, como el del Toolkit de escritorio: detallado
-   * por lotes (`lines`) o una fila por guía (`guides`), con lo que muestra la ventana.
-   */
-  const exportGuides = async (item: ReviewItem, lines: GuideLine[], guides?: GuideSummary[]) => {
-    if (!month) return;
-    const target = await chooseSaveTarget(guideReportFileName(warehouseCode, month, `${siteCode(item.site)} ${item.name}`, !guides));
-    if (!target) return;
-    try {
-      const workbook = buildGuideReportWorkbook({
-        warehouseName,
-        warehouseCode,
-        monthLabel,
-        generatedAt: new Date(),
-        siteCode: item.site.destination,
-        siteName: item.name,
-        lines,
-        guides,
-        productName,
-      });
-      await target.write(xlsxBlob(await workbook.xlsx.writeBuffer()));
-    } catch (err) {
-      console.error(err);
-      toast.error("No se pudo preparar el Excel.");
-    }
-  };
 
   /**
    * Stock de un establecimiento o de todos los de la lista (2026-12-01, pedido del usuario): el
@@ -701,6 +688,69 @@ export const GuidesReviewModule: React.FC = () => {
     }
   };
 
+  /**
+   * El ICI del mes de un establecimiento en PDF, como el que descarga el SISMED (2026-12-01,
+   * pedido del usuario): una sección por farmacia (el hospital con cada una de las suyas), con
+   * sus recetas de TFORMATO. Sale del TFORMDET del SISMED del ICI, como el Excel.
+   */
+  const exportIciPdf = async (item: ReviewItem) => {
+    if (!warehouse || !month || !iciData) return;
+    if (!item.site.iciCode) {
+      toast.error(`${item.name} no tiene su ICI de ${monthLabel.toLowerCase()} en el SISMED del ICI.`);
+      return;
+    }
+    // Antes de preguntar dónde guardar: ¿de dónde sale el ICI del mes?
+    let lots = stockAtHand(month);
+    const read = lots === undefined ? await iciTformdet() : null;
+    if (lots === undefined && !read) {
+      toast.error(ici?.folder
+        ? `Para el ICI de ${monthLabel.toLowerCase()} hay que leer el SISMED del ICI y su carpeta no responde ahora. Este equipo solo guarda el último mes.`
+        : `Para el ICI de ${monthLabel.toLowerCase()} hay que subir otra vez el TFORMDET del SISMED del ICI (Cambiar las carpetas). Este equipo solo guarda el último mes.`);
+      return;
+    }
+    if (lots === null) {
+      toast.error("El TFORMDET de este SISMED no trae el saldo final de los lotes (STOCK_FIN): sin él no se arma el ICI.");
+      return;
+    }
+    const target = await chooseSaveTarget(iciPdfFileName(month, `${siteCode(item.site)} ${item.name}`));
+    if (!target) return;
+    try {
+      if (lots === undefined) {
+        lots = await loadStockMonth({ stockMonth: month, files: await read!() });
+        stockByMonth.current.set(month, lots);
+      }
+      if (!lots) {
+        toast.error("El TFORMDET de este SISMED no trae el saldo final de los lotes (STOCK_FIN): sin él no se arma el ICI.");
+        return;
+      }
+      const destinations = new Set(items.map((i) => i.site.destination));
+      const byPharmacy = new Map<string, StockLot[]>();
+      for (const lot of siteStock(lots, item.site, destinations) ?? []) {
+        if (!byPharmacy.has(lot.pharmacy)) byPharmacy.set(lot.pharmacy, []);
+        byPharmacy.get(lot.pharmacy)!.push(lot);
+      }
+      const info = registry.get(item.site.destination) || (item.site.iciCode ? registry.get(item.site.iciCode) : undefined);
+      const single = byPharmacy.size === 1;
+      const sections: IciPdfSection[] = [...byPharmacy].sort(([a], [b]) => a.localeCompare(b)).map(([code, pharmacyLots]) => ({
+        code,
+        name: single ? item.name : registry.get(code)?.name || places?.get(code)?.name || `${item.name} ${code.slice(5)}`,
+        red: info?.red || "",
+        microred: item.microred,
+        lots: pharmacyLots,
+        prescriptions: iciData.ici.prescriptions?.get(`${month}|${code}`),
+      }));
+      if (!sections.length) {
+        toast.error(`El ICI de ${monthLabel.toLowerCase()} de ${item.name} no tiene lotes.`);
+        return;
+      }
+      const doc = await buildIciPdf({ monthLabel, generatedAt: new Date(), sections, product: productInfo });
+      await target.write(doc.output("blob"));
+    } catch (err) {
+      console.error(err);
+      toast.error("No se pudo preparar el PDF.");
+    }
+  };
+
   /* ---------------------------------------------------------------- Pantallas */
 
   const ready = Boolean(warehouse && ici && month);
@@ -719,7 +769,7 @@ export const GuidesReviewModule: React.FC = () => {
         isDesktop={isDesktop}
         canExport={canExport}
         onExport={exportExcel}
-        onExportGuides={exportGuides}
+        onExportPdf={exportIciPdf}
         canReread={Boolean(warehouse?.folder || ici?.folder)}
         onReread={rereadAll}
         onChangeSources={() => setView("load")}
@@ -1002,7 +1052,7 @@ const SourceCard: React.FC<{
                 {files.required.map((name) => <FileChip key={name} name={name} />)}
                 {files.optional.map((name) => <FileChip key={name} name={name} optional />)}
               </div>
-              {files.optional.length > 0 && <p className="mt-1.5 text-[11.5px] text-slate-400">Los de borde punteado son opcionales: dan los nombres de {kind === "warehouse" ? "establecimientos y productos" : "los productos que el almacén no maneja"}.</p>}
+              {files.optional.length > 0 && <p className="mt-1.5 text-[11.5px] text-slate-400">Los de borde punteado son opcionales: {kind === "warehouse" ? "dan los nombres de establecimientos y productos" : "dan los nombres de los productos que el almacén no maneja y las recetas del ICI en PDF"}.</p>}
             </div>
           ) : slot.status !== "error" && (
             <p className="mt-4 text-[12px] text-slate-500">La carpeta <b className="font-mono">DATOS</b> del SISMED. Se leen {names}.</p>
@@ -1031,8 +1081,8 @@ const ReviewResults: React.FC<{
   canExport: boolean;
   /** El Excel de todo (revisión, guías y stock del ICI) de uno o de todos los de la lista. */
   onExport: (only?: ReviewItem, list?: ReviewItem[]) => Promise<void>;
-  /** Reporte de guías de salida de un establecimiento (detallado por lote o por guía). */
-  onExportGuides: (item: ReviewItem, lines: GuideLine[], guides?: GuideSummary[]) => Promise<void>;
+  /** El ICI del mes de un establecimiento en PDF, como el que descarga el SISMED. */
+  onExportPdf: (item: ReviewItem) => Promise<void>;
   canReread: boolean;
   onReread: () => Promise<void>;
   onChangeSources: () => void;
@@ -1050,7 +1100,7 @@ const ReviewResults: React.FC<{
   notes: ReviewNotes;
   onNote: (keys: string[], text: string) => void;
   suggestions: string[];
-}> = ({ items, months, month, onMonth, monthLabel, warehouseName, warehouseCode, productName, isDesktop, canExport, onExport, onExportGuides, canReread, onReread, onChangeSources, guideDetailsOutdated, freshness, readingNow, notices, iciLive, lines, notes, onNote, suggestions }) => {
+}> = ({ items, months, month, onMonth, monthLabel, warehouseName, warehouseCode, productName, isDesktop, canExport, onExport, onExportPdf, canReread, onReread, onChangeSources, guideDetailsOutdated, freshness, readingNow, notices, iciLive, lines, notes, onNote, suggestions }) => {
   const [tab, setTab] = useState<"sites" | "lines">("sites");
   const [show, setShow] = useState<Show>("all");
   const [microred, setMicrored] = useState("");
@@ -1155,6 +1205,39 @@ const ReviewResults: React.FC<{
       setBusy(null);
     }
   };
+  /** Descarga desde la fila de un establecimiento, sin abrir su ventana (pedido del usuario). */
+  const [rowBusy, setRowBusy] = useState<{ destination: string; kind: "excel" | "pdf" } | null>(null);
+  const runRow = async (item: ReviewItem, kind: "excel" | "pdf") => {
+    if (rowBusy) return;
+    setRowBusy({ destination: item.site.destination, kind });
+    try {
+      await (kind === "excel" ? onExport(item) : onExportPdf(item));
+    } finally {
+      setRowBusy(null);
+    }
+  };
+  const rowButton = (item: ReviewItem, kind: "excel" | "pdf") => {
+    const noIci = kind === "pdf" && !item.site.iciCode;
+    const working = rowBusy?.destination === item.site.destination && rowBusy.kind === kind;
+    const Icon = working ? Loader2 : kind === "excel" ? FileSpreadsheet : FileText;
+    const label = kind === "excel" ? "Excel" : "ICI PDF";
+    const title = kind === "excel"
+      ? `Excel de la revisión de ${item.name}: revisión, guías del almacén y stock`
+      : noIci ? `Falta importar su ICI de ${monthLabel.toLowerCase()}` : `ICI de ${monthLabel.toLowerCase()} de ${item.name} en PDF, como el del SISMED`;
+    return (
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); void runRow(item, kind); }}
+        disabled={noIci || rowBusy !== null}
+        title={title}
+        aria-label={title}
+        className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-1.5 text-[12px] font-bold xl:px-2 text-slate-700 transition-colors hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:bg-white disabled:hover:text-slate-700"
+      >
+        <Icon className={`h-4 w-4 shrink-0 text-teal-600 ${working ? "animate-spin" : ""}`} />
+        <span className="hidden whitespace-nowrap xl:inline">{label}</span>
+      </button>
+    );
+  };
   const runReread = async () => {
     setBusy("reread");
     try {
@@ -1180,15 +1263,15 @@ const ReviewResults: React.FC<{
     const of = `${formatNumber(done)} de ${formatNumber(site.differences)} con observación`;
     if (done === site.differences) {
       return (
-        <div className="whitespace-nowrap">
-          <p className="inline-flex items-center gap-1.5 text-[13px] font-bold text-slate-700"><Check className="h-4 w-4" />Revisado</p>
+        <div className="xl:whitespace-nowrap">
+          <p className="inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-bold text-slate-700"><Check className="h-4 w-4" />Revisado</p>
           <p className="text-[11.5px] text-slate-500">{of}</p>
         </div>
       );
     }
     return (
-      <div className="whitespace-nowrap">
-        <p className="text-[13px] font-bold text-slate-800">{formatNumber(site.differences - done)} por revisar</p>
+      <div className="xl:whitespace-nowrap">
+        <p className="whitespace-nowrap text-[13px] font-bold text-slate-800">{formatNumber(site.differences - done)} por revisar</p>
         <p className="text-[11.5px] text-slate-500">{of}</p>
       </div>
     );
@@ -1231,7 +1314,7 @@ const ReviewResults: React.FC<{
               title={`Revisión, guías del almacén y stock del ICI de los ${formatNumber(sorted.length)} de la lista, en un solo archivo`}
               className="hidden h-10 shrink-0 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50 md:flex"
             >
-              {busy === "export" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} {busy === "export" ? "Preparando…" : "Excel"}
+              {busy === "export" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />} {busy === "export" ? "Preparando…" : "Excel de la revisión"}
             </button>
           )}
           <div className="relative">
@@ -1376,7 +1459,7 @@ const ReviewResults: React.FC<{
             ) : isDesktop ? (
               <>
                 <table ref={tableRef} className="w-full text-left text-sm">
-                  <SortableTableHead columns={COLUMNS} headSort={headSort} floating={floating} trailing="Abrir" />
+                  <SortableTableHead columns={COLUMNS} headSort={headSort} floating={floating} trailing="Descargar o abrir" />
                   <tbody>
                     {rows.map((item, i) => {
                       const { site } = item;
@@ -1392,17 +1475,29 @@ const ReviewResults: React.FC<{
                             </tr>
                           )}
                           <tr onClick={() => setOpen({ list: sorted, index: sorted.indexOf(item) })} className="cursor-pointer border-t border-slate-100 hover:bg-slate-50">
-                            <td className="px-4 py-3">
+                            <td className="px-3 py-3 xl:px-4">
                               <p className="text-[13.5px] font-semibold text-slate-900">{item.name}</p>
                               <CodeChip code={siteCode(site)} />
                             </td>
                             <td className="px-3 py-3 text-center text-[13px] font-bold text-slate-900">{formatNumber(site.guides.length)}</td>
                             <td className="px-3 py-3">{productsCell(site)}</td>
-                            <td className="w-[38%] px-4 py-3">
-                              {site.iciCode ? <GuideResultBar counts={site.counts} /> : <StatusChip tone="neutral" label={`Falta importar su ICI de ${monthLabel.toLowerCase()}`} />}
+                            {/* El 38 % solo desde xl: en la tableta y con el menú abierto empujaba la tabla fuera del ancho. */}
+                            <td className="px-3 py-3 xl:w-[38%] xl:px-4">
+                              {site.iciCode ? <GuideResultBar counts={site.counts} /> : (
+                                <>
+                                  <span className="xl:hidden"><StatusChip tone="neutral" label="Falta importar su ICI" /></span>
+                                  <span className="hidden xl:inline"><StatusChip tone="neutral" label={`Falta importar su ICI de ${monthLabel.toLowerCase()}`} /></span>
+                                </>
+                              )}
                             </td>
                             <td className="px-4 py-3">{reviewStatus(site)}</td>
-                            <td className="px-2 text-slate-400"><ChevronRight className="h-4 w-4" /></td>
+                            <td className="py-3 pl-0 pr-2 xl:pl-1">
+                              <div className="flex items-center justify-end gap-1 xl:gap-1.5">
+                                {/* Desde 1024 px: en la tableta la tabla no entra con ellos y se descarga desde la ventana. */}
+                                {canExport && <span className="hidden lg:contents">{rowButton(item, "excel")}{rowButton(item, "pdf")}</span>}
+                                <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                              </div>
+                            </td>
                           </tr>
                         </React.Fragment>
                       );
@@ -1452,10 +1547,10 @@ const ReviewResults: React.FC<{
         <div className="space-y-1">
           {canExport && (
             <button type="button" disabled={busy !== null || !sorted.length} onClick={() => { setActionsOpen(false); void runExport(); }} className={ACTION_CLASS}>
-              <Download className="h-5 w-5 shrink-0 text-teal-600" />
+              <FileSpreadsheet className="h-5 w-5 shrink-0 text-teal-600" />
               <span className="min-w-0">
-                <span className="block">Descargar Excel</span>
-                <span className="block text-[12px] font-normal text-slate-500">Revisión, guías del almacén y stock del ICI, en un solo archivo.</span>
+                <span className="block">Excel de la revisión</span>
+                <span className="block text-[12px] font-normal text-slate-500">De los {formatNumber(sorted.length)} de la lista: revisión, guías del almacén y stock del ICI, en un solo archivo.</span>
               </span>
             </button>
           )}
@@ -1484,7 +1579,7 @@ const ReviewResults: React.FC<{
           onNote={onNote}
           suggestions={suggestions}
           onExport={canExport ? (item) => onExport(item) : undefined}
-          onExportGuides={canExport ? onExportGuides : undefined}
+          onExportPdf={canExport ? (item) => onExportPdf(item) : undefined}
           guideDetailsOutdated={guideDetailsOutdated}
           onRereadWarehouse={canReread ? onReread : undefined}
           onChangeSources={onChangeSources}

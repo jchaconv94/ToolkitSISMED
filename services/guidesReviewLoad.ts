@@ -1,5 +1,5 @@
 import { DbfError, dbfField, openDbf } from "./dbfFile";
-import { detailSummary, movementSummary, readIci, readPlaces, readProducts, readStock, readWarehouse, type IciData, type Place, type StockLot, type WarehouseData } from "./guidesReview";
+import { detailSummary, movementSummary, readCatalog, readIci, readPlaces, readProducts, readStock, readWarehouse, type IciData, type IciProduct, type Place, type StockLot, type WarehouseData } from "./guidesReview";
 import { formatNumber } from "./numberFormat";
 import type { SourceFiles, SourceKind } from "./guidesReviewSources";
 
@@ -9,6 +9,8 @@ export interface WarehouseSource {
   warehouse: WarehouseData;
   places: Map<string, Place>;
   products: Map<string, string>;
+  /** Descripción y unidad de cada producto, para el ICI en PDF (falta en lo leído antes del 2026-12-01). */
+  catalog?: Map<string, IciProduct>;
 }
 
 export interface IciSource {
@@ -19,6 +21,8 @@ export interface IciSource {
    * Opcional: una copia guardada antes del 2026-11-05 no lo trae.
    */
   products?: Map<string, string>;
+  /** Descripción y unidad de cada producto, para el ICI en PDF (falta en lo leído antes del 2026-12-01). */
+  catalog?: Map<string, IciProduct>;
 }
 
 export type SourceData = WarehouseSource | IciSource;
@@ -83,13 +87,21 @@ export const loadSourceData = async ({ kind, files }: SourceRequest): Promise<So
       const detail = summary.activeExits ? detailSummary(tmovim, tmovimdet) : undefined;
       throw new Error(noGuidesMessage(summary, detail, { tmovim: files["TMOVIM.DBF"]?.lastModified, tmovimdet: files["TMOVIMDET.DBF"]?.lastModified }));
     }
-    return { kind, warehouse, places: malmacen ? readPlaces(malmacen) : new Map(), products: mproducto ? readProducts(mproducto) : new Map() };
+    return {
+      kind,
+      warehouse,
+      places: malmacen ? readPlaces(malmacen) : new Map(),
+      products: mproducto ? readProducts(mproducto) : new Map(),
+      catalog: mproducto ? readCatalog(mproducto) : new Map(),
+    };
   }
   const [tformdet, mproducto] = await Promise.all(["TFORMDET.DBF", "MPRODUCTO.DBF"].map((n) => table(files, n)));
   if (!tformdet) throw new Error("Falta TFORMDET.DBF del SISMED donde se importa el ICI.");
-  const ici = readIci(tformdet);
+  // TFORMATO (las recetas del ICI) es opcional: si no se puede leer, el ICI en PDF sale sin ellas.
+  const tformato = await table(files, "TFORMATO.DBF").catch(() => null);
+  const ici = readIci(tformdet, tformato);
   if (!ici.months.length) throw new Error("El TFORMDET no tiene el ICI de ningún mes.");
-  return { kind, ici, products: mproducto ? readProducts(mproducto) : new Map() };
+  return { kind, ici, products: mproducto ? readProducts(mproducto) : new Map(), catalog: mproducto ? readCatalog(mproducto) : new Map() };
 };
 
 /**
