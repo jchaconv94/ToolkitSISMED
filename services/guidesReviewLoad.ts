@@ -1,5 +1,5 @@
-import { DbfError, openDbf } from "./dbfFile";
-import { detailSummary, movementSummary, readIci, readPlaces, readProducts, readWarehouse, type IciData, type Place, type WarehouseData } from "./guidesReview";
+import { DbfError, dbfField, openDbf } from "./dbfFile";
+import { detailSummary, movementSummary, readIci, readPlaces, readProducts, readStock, readWarehouse, type IciData, type Place, type StockLot, type WarehouseData } from "./guidesReview";
 import { formatNumber } from "./numberFormat";
 import type { SourceFiles, SourceKind } from "./guidesReviewSources";
 
@@ -23,6 +23,8 @@ export interface IciSource {
 
 export type SourceData = WarehouseSource | IciSource;
 export type SourceRequest = { kind: SourceKind; files: SourceFiles };
+/** El ICI de un solo mes, lote por lote, para el Excel de stock (`loadIciStock`). */
+export type StockRequest = { stockMonth: string; files: SourceFiles };
 
 const table = async (files: SourceFiles, name: string) => {
   const file = files[name];
@@ -88,4 +90,16 @@ export const loadSourceData = async ({ kind, files }: SourceRequest): Promise<So
   const ici = readIci(tformdet);
   if (!ici.months.length) throw new Error("El TFORMDET no tiene el ICI de ningún mes.");
   return { kind, ici, products: mproducto ? readProducts(mproducto) : new Map() };
+};
+
+/**
+ * El ICI de un mes, lote por lote, leído del TFORMDET al descargar el Excel de stock de un mes
+ * que no está en lo guardado (solo se guarda el último). `null` si el TFORMDET no trae el saldo
+ * final (`STOCK_FIN`); vacío si no tiene ese mes.
+ */
+export const loadIciStock = async ({ stockMonth, files }: StockRequest): Promise<StockLot[] | null> => {
+  const tformdet = await table(files, "TFORMDET.DBF");
+  if (!tformdet) throw new Error("Falta TFORMDET.DBF del SISMED donde se importa el ICI.");
+  if (!dbfField(tformdet, "STOCK_FIN")) return null;
+  return readStock(tformdet, new Set([stockMonth])).get(stockMonth) ?? [];
 };

@@ -3,16 +3,19 @@ import { openDbf } from "./dbfFile";
 import { buildDbf, type DbfFieldSpec } from "./dbfTestUtils";
 import { STOCK_MONTHS, readIci, siteStock, stockByProduct, stockOwner, type StockLot } from "./guidesReview";
 import { buildStockWorkbook, stockFileName } from "./guidesReviewExport";
+import { loadIciStock } from "./guidesReviewLoad";
 
 // TFORMDET del SISMED del ICI con el saldo final de cada lote (solo los campos que se leen).
 type Row = { pre: string; mes: string; med: string; lote: string; stock: number; fec?: string; regsan?: string; tipsum?: string; ffinan?: string; precio?: number; saldo?: number; ingre?: number; reingre?: number; sis?: number; distri?: number; total?: number };
 const BASE_FIELDS: DbfFieldSpec[] = [["CODIGO_PRE", "C", 12], ["ANNOMES", "C", 6], ["CODIGO_MED", "C", 7], ["MEDLOTE", "C", 20], ["INGRE", "N", 12], ["REINGRE", "N", 8]];
 const STOCK_FIELDS: DbfFieldSpec[] = [["STOCK_FIN", "N", 14, 2], ["FEC_EXP", "D", 8], ["MEDREGSAN", "C", 15], ["TIPSUM2", "C", 2], ["FFINAN", "C", 2], ["PRECIO", "N", 12, 4], ["SALDO", "N", 14, 2], ["SIS", "N", 14, 2], ["DISTRI", "N", 14, 2], ["TOTAL", "N", 14, 2]];
-const tformdet = (rows: Row[], withStock = true) =>
-  openDbf(buildDbf(
+const tformdetBytes = (rows: Row[], withStock = true) =>
+  buildDbf(
     withStock ? [...BASE_FIELDS, ...STOCK_FIELDS] : BASE_FIELDS,
     rows.map((r) => ({ CODIGO_PRE: r.pre, ANNOMES: r.mes, CODIGO_MED: r.med, MEDLOTE: r.lote, INGRE: r.ingre ?? 0, REINGRE: r.reingre ?? 0, STOCK_FIN: r.stock, FEC_EXP: r.fec ?? "", MEDREGSAN: r.regsan ?? "", TIPSUM2: r.tipsum ?? "", FFINAN: r.ffinan ?? "", PRECIO: r.precio ?? 0, SALDO: r.saldo ?? 0, SIS: r.sis ?? 0, DISTRI: r.distri ?? 0, TOTAL: r.total ?? 0 })),
-  ));
+  );
+const tformdet = (rows: Row[], withStock = true) => openDbf(tformdetBytes(rows, withStock));
+const asFile = (bytes: Uint8Array) => new File([bytes as Uint8Array<ArrayBuffer>], "TFORMDET.DBF");
 
 const lot = (pharmacy: string, product: string, lotNumber: string, stock: number, extra: Partial<StockLot> = {}): StockLot =>
   ({ pharmacy, product, lot: lotNumber, expiry: "", regSan: "", supply: "", funding: "", price: 0, stock, moves: {}, ...extra });
@@ -26,7 +29,8 @@ describe("Revisión de guías: saldo de cada lote del ICI", () => {
     expect(ici.stock?.get("202611")).toEqual([
       { pharmacy: "06516", product: "19421", lot: "L1", expiry: "2027-03-31", regSan: "EN-01234", supply: "N", funding: "1", price: 0.35, stock: 120.5, moves: { SALDO: 80, INGRE: 60, REINGRE: 5, SIS: 24.5, TOTAL: 24.5 } },
     ]);
-    expect(ici.stock?.get("202610")?.map((l) => l.stock)).toEqual([80]);
+    // Se guarda solo el último mes; otro se lee al descargar (`loadIciStock`).
+    expect(ici.stock?.has("202610")).toBe(false);
   });
 
   it("guarda el lote que quedó en cero si tuvo movimiento, y no el que no tiene nada", () => {
@@ -44,6 +48,15 @@ describe("Revisión de guías: saldo de cada lote del ICI", () => {
     expect(ici.stock?.size).toBe(STOCK_MONTHS);
     expect(ici.stock?.has(ici.months[0])).toBe(true);
     expect(ici.stock?.has(ici.months[ici.months.length - 1])).toBe(false);
+  });
+
+  it("otro mes se lee del TFORMDET al descargar: solo ese mes", async () => {
+    const rows: Row[] = ["202609", "202610", "202611"].map((mes, i) => ({ pre: "06516", mes, med: "19421", lote: "L1", stock: 10 + i, saldo: 9 + i }));
+    expect([...readIci(tformdet(rows)).stock!.keys()]).toEqual(["202611"]);
+    const october = await loadIciStock({ stockMonth: "202610", files: { "TFORMDET.DBF": asFile(tformdetBytes(rows)) } });
+    expect(october?.map((l) => [l.stock, l.moves])).toEqual([[11, { SALDO: 10 }]]);
+    expect(await loadIciStock({ stockMonth: "202501", files: { "TFORMDET.DBF": asFile(tformdetBytes(rows)) } })).toEqual([]);
+    expect(await loadIciStock({ stockMonth: "202610", files: { "TFORMDET.DBF": asFile(tformdetBytes(rows, false)) } })).toBeNull();
   });
 
   it("sin STOCK_FIN en el TFORMDET no hay saldo, pero la revisión sigue", () => {
