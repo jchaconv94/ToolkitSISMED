@@ -181,8 +181,9 @@ export const uploadProblem = (kind: SourceKind, names: string[]): string | null 
  * 2: la referencia de cada guía (`MOVREFE`), para el reporte de guías (2026-11-06).
  * 3: el valor de cada línea (`MOVTOTAL`), para el total de cada guía (2026-11-06).
  * 4: el saldo de cada lote al cierre del mes (`STOCK_FIN`), para el Excel de stock (2026-12-01).
+ * 5: los movimientos de cada lote del ICI (`moves`), para su trazabilidad en ese Excel (2026-12-01).
  */
-export const COPY_VERSION = 4;
+export const COPY_VERSION = 5;
 const MIN_COPY_VERSION = 1;
 
 export interface SourceCopy {
