@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ArrowRight, ChevronDown, Boxes, Building2, CalendarClock, ChevronRight, ListChecks, PackageX, Download, RotateCcw, Repeat2, Store, TrendingUp, Warehouse, X } from "lucide-react";
 import { StockStatus } from "../types";
@@ -144,7 +144,7 @@ const ProductCell: React.FC<{ code: string; description: string; sub?: string }>
   <span className="flex min-w-0 items-start gap-2">
     <CodeChip code={code} />
     <span className="min-w-0">
-      <span className="block text-[13px] font-semibold leading-snug text-slate-900">{description}</span>
+      <span className="block min-w-[7.5rem] text-[13px] font-semibold leading-snug text-slate-900 [overflow-wrap:anywhere]">{description}</span>
       {sub && <span className="block truncate text-[11.5px] text-slate-500">{sub}</span>}
     </span>
   </span>
@@ -163,8 +163,9 @@ const KIND_CHIP: Record<string, string> = {
   "Farmacia del hospital": "bg-slate-100 text-slate-600",
   "Sin tipo": "bg-amber-50 text-amber-700",
 };
-const KindChip: React.FC<{ kind: string | null }> = ({ kind }) =>
-  kind ? <span title={kind === "Sin tipo" ? "No tiene tipo en el registro de Establecimientos: se evalúa como puesto comunal" : undefined} className={`whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10.5px] font-bold ${KIND_CHIP[kind] ?? "bg-cyan-50 text-cyan-700"}`}>{kind}</span> : null;
+/** `wrap`: en una celda de tabla, el texto puede pasar a otra línea para no ensanchar la tabla. */
+const KindChip: React.FC<{ kind: string | null; wrap?: boolean }> = ({ kind, wrap }) =>
+  kind ? <span title={kind === "Sin tipo" ? "No tiene tipo en el registro de Establecimientos: se evalúa como puesto comunal" : undefined} className={`${wrap ? "leading-[1.6] [box-decoration-break:clone]" : "whitespace-nowrap"} rounded-md px-1.5 py-0.5 text-[10.5px] font-bold ${KIND_CHIP[kind] ?? "bg-cyan-50 text-cyan-700"}`}>{kind}</span> : null;
 
 /** Farmacias y puestos comunales de cada establecimiento, solo donde hay más de una (F01, F02…). */
 export const pharmacyGroups = (pharmacy: AvailabilityReport | null): Map<string, EstablishmentSummary[]> => {
@@ -183,6 +184,12 @@ export const pharmacyGroups = (pharmacy: AvailabilityReport | null): Map<string,
 };
 
 /** Las cinco situaciones como columnas (con su color) y el total de ítems: iguales en establecimientos y microredes. */
+/**
+ * Por debajo de este ancho de tabla (el menú lateral abierto a 1280 px deja ~980) Establecimientos
+ * y Microredes no muestran la barra de situación (repite las cinco cifras de al lado) ni la flecha.
+ */
+const SUPPORT_COLUMNS_MIN = 1100;
+
 function situationColumns<T>(countsOf: (row: T) => StatusCounts): Column<T>[] {
   const col = (key: keyof StatusCounts, label: string, cls: string): Column<T> => ({
     key, label, align: "right", firstDir: "desc", sort: (r) => countsOf(r)[key],
@@ -217,6 +224,12 @@ export interface Column<T> {
   sort?: (row: T) => string | number | null;
   firstDir?: "asc" | "desc";
   render: (row: T) => React.ReactNode;
+  /**
+   * Ancho de la tabla (px) por debajo del cual la columna no se muestra. Solo para columnas de
+   * apoyo que repiten lo que dicen otras (la barra de situación junto a sus cifras), para que la
+   * tabla entre con el menú lateral abierto (pedido del usuario del 2026-12-01).
+   */
+  hideBelow?: number;
 }
 
 /* ---------------------------------------------------------------- Excel de una tabla */
@@ -328,7 +341,22 @@ export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card,
   const signature = `${q}|${sorted.length}|${sorted.length ? rowKey(sorted[0]) : ""}|${sorted.length ? rowKey(sorted[sorted.length - 1]) : ""}`;
   useEffect(() => setPage(1), [signature]);
   const mobile = useIncrementalCount(sorted.length, signature);
-  const { tableRef, floating } = useFloatingTableHead([page, sorted.length, isDesktop]);
+  // Ancho disponible para la tabla: decide qué columnas de apoyo (`hideBelow`) caben.
+  const boxRef = React.useRef<HTMLDivElement | null>(null);
+  const [boxWidth, setBoxWidth] = useState(0);
+  const hasRows = sorted.length > 0;
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const measure = () => setBoxWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isDesktop, hasRows]);
+  const shown = useMemo(() => columns.filter((c) => !c.hideBelow || !boxWidth || boxWidth >= c.hideBelow), [columns, boxWidth]);
+  const { tableRef, floating } = useFloatingTableHead([page, sorted.length, isDesktop, shown.length]);
   // La tabla sigue al panel que se abrió desde ella (punto G): ver `drawerFollower`.
   const [flashKey, setFlashKey] = useState<string | null>(null);
   const rowEls = React.useRef(new Map<string, HTMLElement>());
@@ -398,14 +426,14 @@ export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card,
         <div className="p-6"><EmptyState title="Sin resultados" description="Ningún registro coincide con la búsqueda o los filtros." /></div>
       ) : isDesktop ? (
         <>
-          <FloatingTableHead state={floating} padding="px-3" cells={[...(subRows ? [{ key: "__expand", index: 0, content: "" }] : []), ...columns.map((c, index) => ({ key: c.key, index: index + (subRows ? 1 : 0), content: head(c), align: alignOf(c.key) }))]} />
-          <div className="scrollbar-x overflow-x-auto">
+          <FloatingTableHead state={floating} padding="px-2" cells={[...(subRows ? [{ key: "__expand", index: 0, content: "" }] : []), ...shown.map((c, index) => ({ key: c.key, index: index + (subRows ? 1 : 0), content: head(c), align: alignOf(c.key) }))]} />
+          <div ref={boxRef} className="scrollbar-x overflow-x-auto">
             <table ref={tableRef} className="w-full" style={{ minWidth }}>
               <thead>
                 <tr>
                   {subRows && <th className={`${tableHeadCellClass} w-10 px-2 py-3`} aria-label="Desplegar" />}
-                  {columns.map((c) => (
-                    <th key={c.key} aria-sort={c.sort ? ariaSort(headSort(c.key).dir) : undefined} className={`${tableHeadCellClass} ${tableHeadTextClass} px-3 py-3 ${headAlignClass(alignOf(c.key))}`}>{head(c)}</th>
+                  {shown.map((c) => (
+                    <th key={c.key} aria-sort={c.sort ? ariaSort(headSort(c.key).dir) : undefined} className={`${tableHeadCellClass} ${tableHeadTextClass} px-2 py-3 ${headAlignClass(alignOf(c.key))}`}>{head(c)}</th>
                   ))}
                 </tr>
               </thead>
@@ -414,8 +442,8 @@ export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card,
                   const key = rowKey(row);
                   const kids = subRows?.(row);
                   const open = !!kids?.length && openRows.has(key);
-                  const cells = (r: T, child: boolean) => columns.map((c, ci) => (
-                    <td key={c.key} className={`px-3 py-2 text-[13px] text-slate-700 ${alignOf(c.key) === "center" ? "whitespace-nowrap text-center" : ""} ${child && ci === 0 ? "pl-8" : ""}`}>{c.render(r)}</td>
+                  const cells = (r: T, child: boolean) => shown.map((c, ci) => (
+                    <td key={c.key} className={`px-2 py-2 text-[13px] text-slate-700 ${alignOf(c.key) === "center" ? "whitespace-nowrap text-center" : ""} ${child && ci === 0 ? "pl-8" : ""}`}>{c.render(r)}</td>
                   ));
                   return (
                     <React.Fragment key={key}>
@@ -735,10 +763,10 @@ export const EstablishmentsReport: React.FC<{
         <span className="flex min-w-0 items-start gap-2">
           <CodeChip code={r.code} />
           <span className="min-w-0">
-            <span className="block font-semibold leading-snug text-slate-900">{r.name}</span>
+            <span className="block font-semibold leading-snug text-slate-900 [overflow-wrap:anywhere]">{r.name}</span>
             {(kind || pharmacies) && (
               <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <KindChip kind={kind} />
+                <KindChip kind={kind} wrap />
                 {pharmacies && <span className="whitespace-nowrap text-[11.5px] font-semibold text-slate-400">{pharmacies.length} farmacias</span>}
               </span>
             )}
@@ -747,16 +775,16 @@ export const EstablishmentsReport: React.FC<{
       );
     } },
     { key: "microred", label: "Microred", sort: (r) => r.microred, render: (r) => <span className="text-[12.5px] text-slate-500">{r.microred}</span> },
-    { key: "mix", label: "Situación", render: (r) => <StackBar parts={statusParts(r)} className="h-2.5 w-24" /> },
+    { key: "mix", label: "Situación", hideBelow: SUPPORT_COLUMNS_MIN, render: (r) => <StackBar parts={statusParts(r)} className="h-2.5 w-24" /> },
     ...situationColumns<EstablishmentSummary>((r) => r),
     { key: "pct", label: "Disponibilidad", sort: (r) => r.pct, firstDir: "desc", render: (r) => <PctBar pct={r.pct} color={LEVEL_COLOR[r.level]} width="w-16" /> },
     { key: "level", label: "Nivel", render: (r) => <LevelChip level={r.level} /> },
-    { key: "go", label: "", render: () => <ChevronRight className="h-4 w-4 text-slate-300" /> },
+    { key: "go", label: "", hideBelow: SUPPORT_COLUMNS_MIN, render: () => <ChevronRight className="h-4 w-4 text-slate-300" /> },
   ];
   const mrColumns: Column<MicroredSummary>[] = [
     { key: "microred", label: "Microred", sort: (r) => r.microred, render: (r) => <span className="font-semibold text-slate-900">{r.microred}</span> },
     { key: "establishments", label: "Establec.", align: "right", sort: (r) => r.establishments, render: (r) => <span className="font-mono">{r.establishments}</span> },
-    { key: "mix", label: "Situación", render: (r) => <StackBar parts={statusParts(r.counts)} className="h-2.5 w-24" /> },
+    { key: "mix", label: "Situación", hideBelow: SUPPORT_COLUMNS_MIN, render: (r) => <StackBar parts={statusParts(r.counts)} className="h-2.5 w-24" /> },
     ...situationColumns<MicroredSummary>((r) => r.counts),
     { key: "pct", label: "Disponibilidad", sort: (r) => r.pct, firstDir: "desc", render: (r) => <PctBar pct={r.pct} color={LEVEL_COLOR[r.level]} width="w-16" /> },
     { key: "level", label: "Nivel", render: (r) => <LevelChip level={r.level} /> },
@@ -777,7 +805,6 @@ export const EstablishmentsReport: React.FC<{
       {view === "eess" ? (
     <ReportTable
       rows={eess}
-      minWidth={1000}
       subRows={(r) => pharmaciesOf.get(r.code)}
       subLabel="farmacias y puestos"
       columns={eessColumns}
@@ -816,7 +843,6 @@ export const EstablishmentsReport: React.FC<{
   ) : (
     <ReportTable
       rows={mrs}
-      minWidth={900}
       columns={mrColumns}
       excel={{ name: "Microredes", title: "Disponibilidad por microred", subtitle: ctx.reportTitle, columns: [
           { header: "Microred", width: 28, align: "left", value: (r) => r.microred }, { header: "Establecimientos", width: 14, fmt: "int", value: (r) => r.establishments },
@@ -842,7 +868,6 @@ export const EstablishmentsReport: React.FC<{
           title="Fuera del análisis"
           info={<P>Establecimientos desmarcados en «Establecimientos del análisis» (la lista la definen la DIRESA y cada UNGET): no cuentan en la disponibilidad de la microred ni de la UNGET, ni en los demás reportes. Se calculan aparte, con la misma fórmula. Los centros de salud mental comunitario van fuera por omisión.</P>}
           rows={ctx.outside.establishments}
-          minWidth={1000}
           columns={eessColumns}
           rowKey={(r) => r.code}
           itemLabel="establecimientos"
@@ -2144,7 +2169,7 @@ export const RedistributionReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) 
   // Una fila, un dato por celda (NN/g, Carbon, PatternFly): el detalle y la edición, en el panel.
   const columns: Column<PlanView>[] = [
     { key: "description", label: "Producto", sort: (r) => r.to.description, render: (r) => <span className={r.excluded ? "opacity-45" : ""}><ProductCell code={r.to.medCode} description={r.to.description} /></span> },
-    { key: "to", label: "Recibe", sort: (r) => r.to.name, render: (r) => <span className={`block max-w-[200px] ${r.excluded ? "opacity-45" : ""}`}><span className="block truncate font-semibold text-slate-800">{r.site ? whereOf(r.to) : r.to.name}</span><span className="block text-[11.5px] text-slate-500">Stock {formatNumber(r.to.stock)} · CPA {dec(r.to.cpa)}</span></span> },
+    { key: "to", label: "Recibe", sort: (r) => r.to.name, render: (r) => <span className={`block min-w-[6rem] max-w-[200px] ${r.excluded ? "opacity-45" : ""}`}><span className="block font-semibold leading-snug text-slate-800 [overflow-wrap:anywhere]">{r.site ? whereOf(r.to) : r.to.name}</span><span className="block text-[11.5px] text-slate-500">Stock {formatNumber(r.to.stock)} · CPA {dec(r.to.cpa)}</span></span> },
     { key: "status", label: "Situación", sort: (r) => STATUS_ORDER.indexOf(r.to.status), render: (r) => <StatusPill status={r.to.status} /> },
     { key: "need", label: "Necesita", sort: (r) => r.need, firstDir: "desc", render: (r) => <span className="font-mono font-bold text-slate-900">{formatNumber(r.need)}</span> },
     { key: "others", label: "De otros", sort: (r) => units(r, "donor") + units(r, "internal"), firstDir: "desc", render: (r) => { const n = units(r, "donor") + units(r, "internal"); return <span className={`font-mono ${n ? "font-bold text-blue-700" : "text-slate-300"}`}>{formatNumber(n)}</span>; } },
@@ -2215,7 +2240,6 @@ export const RedistributionReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) 
         searchOf={(r) => `${r.to.medCode} ${r.to.description} ${r.to.name} ${r.sources.map((x) => plan.pools[x.pool]?.item.name).join(" ")}`}
         placeholder="Buscar producto o establecimiento…"
         onRowClick={(r, list) => setOpenKey({ key: r.key, list: list.map((x) => x.key) })}
-        minWidth={1000}
         toolbar={(
           <div className="flex shrink-0 items-center gap-2">
             {pick && <button type="button" onClick={() => setPick(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}
