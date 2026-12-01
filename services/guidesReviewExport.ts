@@ -1,12 +1,19 @@
 /**
- * Excel de Revisión de guías: el resumen por establecimiento (la hoja CONTROL del Excel del
- * usuario, con sus columnas), el detalle por producto, sus lotes y las guías de salida del mes,
- * tal como salen del SISMED del almacén. Con `only`, solo un establecimiento (el botón de su
- * ventana).
+ * Excel de Revisión de guías, todo en un solo archivo (2026-12-01, pedido del usuario: «unir eso
+ * y en un solo archivo descargar todos esos reportes»):
+ * - **Resumen** por establecimiento (la hoja CONTROL del Excel del usuario, con sus columnas),
+ *   **Detalle** por producto y **Lotes**;
+ * - **Guías del almacén**: las guías de salida del mes detalladas por lote, como el «Reporte de
+ *   Guías» del Toolkit de escritorio, con su referencia, su valor y el estado en el ICI;
+ * - **Guías valorizadas**: una fila por guía, primero SISMED, luego Estrategia y Transferencias,
+ *   con el total de cada una y el general;
+ * - **Stock consolidado** y **Stock detallado**: el saldo del ICI del mes por producto y el ICI de
+ *   cada lote (si se pudo leer el ICI del mes).
+ * Con `only`, solo un establecimiento (el botón de su ventana).
  */
 import ExcelJS from "exceljs";
 import { addTableSheet, excelDate } from "./excelCells";
-import { GUIDE_STATE_LABEL, GUIDE_STATE_ORDER, ICI_MOVES, guideStateOf, stockByProduct, type GuideLine, type GuideSummary, type ReviewLot, type ReviewSite, type StockLot } from "./guidesReview";
+import { GUIDE_STATE_LABEL, GUIDE_STATE_ORDER, ICI_MOVES, OTHER_REFERENCES, REFERENCE_GROUPS, guideStateOf, guideSummaries, referenceGroup, stockByProduct, type GuideLine, type GuideSummary, type ReviewLot, type ReviewSite, type StockLot } from "./guidesReview";
 import { noteKey, type ReviewNotes } from "./guidesReviewNotes";
 import { formatNumber } from "./numberFormat";
 
@@ -30,6 +37,13 @@ export interface GuidesReviewExportInput {
   only?: string;
   /** Observaciones por `destino|producto` (las de este equipo). */
   notes?: ReviewNotes;
+  /**
+   * Lotes del ICI del mes de cada establecimiento (`null`: no tiene ICI del mes), para las hojas
+   * de stock. Sin esto (no se pudo leer el ICI del mes), el Excel va sin ellas.
+   */
+  stock?: (site: ReviewSite) => StockLot[] | null;
+  /** Nombre de una farmacia o puesto por su código (`06502F02`), si está en el registro. */
+  pharmacyName?: (code: string) => string;
 }
 
 const dateOf = (iso: string) => {
@@ -61,6 +75,8 @@ export const siteReview = (site: ReviewSite) => (!site.iciCode ? "Sin ICI del me
 export const buildGuidesReviewWorkbook = (input: GuidesReviewExportInput): ExcelJS.Workbook => {
   const workbook = new ExcelJS.Workbook();
   workbook.created = input.generatedAt;
+  workbook.title = `Revisión de guías y stock de ${input.monthLabel.toLowerCase()}`;
+  workbook.subject = `${input.warehouseName} (${input.warehouseCode})`;
   const sites = input.only ? input.sites.filter((s) => s.site.destination === input.only) : input.sites;
   const names = new Map(sites.map((s) => [s.site.destination, s]));
   const when = input.generatedAt.toLocaleString("es-PE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -152,28 +168,56 @@ export const buildGuidesReviewWorkbook = (input: GuidesReviewExportInput): Excel
     site.iciCode ? GUIDE_STATE_LABEL[row.state] : "Sin ICI del mes",
   ]))));
 
-  addTableSheet(workbook, "Guías de salida", "Guías de salida del almacén", subtitle, [
+  // Guías del almacén detalladas por lote: las columnas del «Reporte de Guías» del Toolkit de
+  // escritorio, más el valor de cada línea y cómo ingresó el producto en el ICI.
+  const lines = input.lines.filter((l) => names.has(l.destination));
+  const stateOf = new Map(sites.map(({ site }) => [site.destination, new Map(site.rows.map((r) => [r.product, r.state]))]));
+  addTableSheet(workbook, "Guías del almacén", "Guías de salida del almacén, detallado por lotes", subtitle, [
     { header: "Fecha registro", width: 12, numFmt: "dd/mm/yyyy", center: true },
     { header: "Guía", width: 11, center: true },
     { header: "Código EESS", width: 11, center: true },
     { header: "Establecimiento", width: 30 },
     { header: "Código producto", width: 11, center: true },
-    { header: "Producto", width: 46 },
-    { header: "Cantidad", width: 10, quantity: true, center: true },
+    { header: "Medicamento", width: 46 },
     { header: "Lote", width: 16, center: true },
+    { header: "Cantidad", width: 10, quantity: true, center: true },
+    { header: "Valor (S/)", width: 12, numFmt: "#,##0.00", center: true },
+    { header: "Referencia", width: 30 },
     { header: "Concepto", width: 9, center: true },
-  ], input.lines.filter((l) => names.has(l.destination)).map((l) => [
-    dateOf(l.date),
-    l.guide,
-    l.destination,
-    names.get(l.destination)!.name,
-    l.product,
-    input.productName(l.product),
-    l.quantity,
-    l.lot,
-    l.concept,
-  ]));
+    { header: "Estado en el ICI", width: 16, center: true },
+  ], lines.map((l) => {
+    const { site, name } = names.get(l.destination)!;
+    const state = stateOf.get(l.destination)?.get(l.product);
+    return [
+      dateOf(l.date),
+      l.guide,
+      l.destination,
+      name,
+      l.product,
+      input.productName(l.product),
+      l.lot,
+      l.quantity,
+      l.total ?? "",
+      l.reference ?? "",
+      l.concept,
+      site.iciCode && state ? GUIDE_STATE_LABEL[state] : "Sin ICI del mes",
+    ];
+  }));
 
+  const single = sites.length === 1;
+  addValuedGuidesSheet(workbook, input.monthLabel, sites.map(({ site, name }) => ({
+    code: site.destination,
+    name,
+    guides: guideSummaries(lines.filter((l) => l.destination === site.destination)),
+  })), single);
+
+  if (input.stock) {
+    const withStock = sites.flatMap(({ site, name, microred }) => {
+      const lots = input.stock!(site);
+      return lots ? [{ code: site.destination, name, microred, lots }] : [];
+    });
+    if (withStock.length) addStockSheets(workbook, withStock, input, single);
+  }
   return workbook;
 };
 
@@ -245,72 +289,53 @@ export const buildGuideReportWorkbook = (input: GuideReportInput): ExcelJS.Workb
 /**
  * Stock de los establecimientos (2026-12-01, pedido del usuario): el saldo final que cada uno
  * declaró en su ICI del mes (`STOCK_FIN` del TFORMDET del SISMED del ICI).
- * - **Consolidado**: una fila por producto (código SISMED, descripción y stock, la suma de sus
+ * - **Stock consolidado**: una fila por producto (código SISMED, descripción y stock, la suma de sus
  *   lotes y farmacias).
- * - **Detallado**: el ICI de cada lote (TFORMDET): farmacia, lote, vencimiento, registro
+ * - **Stock detallado**: el ICI de cada lote (TFORMDET): farmacia, lote, vencimiento, registro
  *   sanitario, tipo de suministro, financiamiento, precio, saldo del mes anterior, ingresos,
  *   reingresos, cada salida, total y saldo final, para ver por dónde entró y salió cada lote.
- * Las hojas van sin título: la tabla empieza en la fila 1 (pedido del usuario).
- * Con un solo establecimiento (el botón de su ventana) las hojas no llevan las columnas del
- * establecimiento; con todos, sí, y los que no tienen ICI del mes van en su propia hoja.
+ * Las dos van sin título: la tabla empieza en la fila 1 (pedido del usuario). Con un solo
+ * establecimiento no llevan sus columnas; con todos, sí. Los que no tienen ICI del mes no salen
+ * aquí: el Resumen los marca.
  */
-export interface StockExportSite {
+interface StockSite {
   code: string;
   name: string;
   microred: string;
-  /** Lotes con saldo del establecimiento en el mes (`null`: no tiene ICI del mes). */
-  lots: StockLot[] | null;
-}
-
-export interface StockExportInput {
-  warehouseName: string;
-  warehouseCode: string;
-  monthLabel: string;
-  generatedAt: Date;
-  sites: StockExportSite[];
-  productName: (code: string) => string;
-  /** Nombre de una farmacia o puesto por su código (`06502F02`), si está en el registro. */
-  pharmacyName?: (code: string) => string;
+  lots: StockLot[];
 }
 
 const byText = (a: string, b: string) => a.localeCompare(b, "es", { sensitivity: "base" });
 
-export const buildStockWorkbook = (input: StockExportInput): ExcelJS.Workbook => {
-  const workbook = new ExcelJS.Workbook();
-  workbook.created = input.generatedAt;
-  // El mes y el almacén van en las propiedades del archivo (y en su nombre), no en las hojas.
-  workbook.title = `Stock según el ICI de ${input.monthLabel.toLowerCase()}`;
-  workbook.subject = `${input.warehouseName} (${input.warehouseCode})`;
+const addStockSheets = (workbook: ExcelJS.Workbook, sites: StockSite[], input: GuidesReviewExportInput, single: boolean) => {
   // Sin título ni subtítulo: la tabla desde la fila 1 (pedido del usuario del 2026-12-01).
   const bare = { bare: true };
-  const single = input.sites.length === 1;
-  const withStock = input.sites.filter((s) => s.lots);
   const siteColumns = single ? [] : [
     { header: "Código EESS", width: 11, center: true },
     { header: "Establecimiento", width: 30 },
     { header: "Microred", width: 22 },
   ];
-  const siteValues = (s: StockExportSite) => (single ? [] : [s.code, s.name, s.microred]);
+  const siteValues = (s: StockSite) => (single ? [] : [s.code, s.name, s.microred]);
   const name = (code: string) => input.productName(code) || code;
 
-  addTableSheet(workbook, "Consolidado", "", "", [
+  addTableSheet(workbook, "Stock consolidado", "", "", [
     ...siteColumns,
     { header: "Código SISMED", width: 12, center: true },
     { header: "Descripción", width: 56 },
     { header: "Stock actual", width: 13, quantity: true, center: true },
-  ], withStock.flatMap((s) => stockByProduct(s.lots!)
+  ], sites.flatMap((s) => stockByProduct(s.lots)
     .sort((a, b) => byText(name(a.product), name(b.product)))
     .map((r) => [...siteValues(s), r.product, name(r.product), r.stock])), bare);
 
-  // Detallado: el ICI de cada lote (TFORMDET), para ver por dónde entró y salió cada uno.
-  const lots = withStock.flatMap((s) => s.lots!);
+  // El ICI de cada lote (TFORMDET), para ver por dónde entró y salió cada uno.
+  const lots = sites.flatMap((s) => s.lots);
   const pharmacies = new Set(lots.map((l) => l.pharmacy));
   const pharmacyColumns = single && pharmacies.size <= 1 ? [] : [
     { header: "Cód. farmacia", width: 12, center: true },
     { header: "Farmacia", width: 26 },
   ];
   const moves = ICI_MOVES.filter((m) => m.always || lots.some((l) => l.moves?.[m.field]));
-  addTableSheet(workbook, "Detallado", "", "", [
+  addTableSheet(workbook, "Stock detallado", "", "", [
     ...siteColumns,
     ...pharmacyColumns,
     { header: "Código SISMED", width: 12, center: true },
@@ -323,7 +348,7 @@ export const buildStockWorkbook = (input: StockExportInput): ExcelJS.Workbook =>
     { header: "Precio (S/)", width: 11, numFmt: "#,##0.00", center: true },
     ...moves.map((m) => ({ header: m.label, width: Math.max(10, Math.min(14, m.label.length + 2)), quantity: true, center: true })),
     { header: "Saldo fin. disponible", width: 13, quantity: true, center: true },
-  ], withStock.flatMap((s) => [...s.lots!]
+  ], sites.flatMap((s) => [...s.lots]
     // Por farmacia y producto, y sus lotes del que vence primero (los sin vencimiento al final).
     .sort((a, b) => byText(a.pharmacy, b.pharmacy) || byText(name(a.product), name(b.product)) || byText(a.expiry || "9999", b.expiry || "9999") || byText(a.lot, b.lot))
     .map((l) => [
@@ -340,21 +365,73 @@ export const buildStockWorkbook = (input: StockExportInput): ExcelJS.Workbook =>
       ...moves.map((m) => l.moves?.[m.field] ?? 0),
       l.stock,
     ])), bare);
-
-  const missing = input.sites.filter((s) => !s.lots);
-  if (!single && missing.length) {
-    addTableSheet(workbook, "Sin ICI del mes", "", "", [
-      { header: "Código EESS", width: 11, center: true },
-      { header: "Establecimiento", width: 34 },
-      { header: "Microred", width: 24 },
-    ], missing.map((s) => [s.code, s.name, s.microred]), bare);
-  }
-  return workbook;
 };
 
-/** «Stock_030S05_2026-11.xlsx» o con el establecimiento, sin tildes. */
-export const stockFileName = (warehouseCode: string, month: string, site?: string) =>
-  guidesReviewFileName(warehouseCode, month, site).replace(/^Revision_guias_/, "Stock_");
+const GROUP_LABEL: Record<string, string> = { SISMED: "SISMED", ESTRATEGIA: "Estrategia", TRANSFERENCIAS: "Transferencias", [OTHER_REFERENCES]: "Otras referencias" };
+
+/**
+ * «Guías valorizadas» (2026-12-01, pedido del usuario): una fila por guía de salida del mes, por
+ * grupo (SISMED, Estrategia, Transferencias, otras), y abajo el total de cada grupo y el general.
+ * Los grupos sin guías no salen.
+ */
+const addValuedGuidesSheet = (workbook: ExcelJS.Workbook, monthLabel: string, sites: Array<{ code: string; name: string; guides: GuideSummary[] }>, single: boolean) => {
+  const order = [...REFERENCE_GROUPS, OTHER_REFERENCES] as string[];
+  const rows = sites.flatMap((site) => site.guides.map((guide) => ({ site, guide, group: referenceGroup(guide.reference) })))
+    .sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || byText(a.site.name, b.site.name) || byText(a.guide.date, b.guide.date) || byText(a.guide.guide, b.guide.guide));
+  const siteColumns = single ? [] : [
+    { header: "Código EESS", width: 11, center: true },
+    { header: "Establecimiento", width: 30 },
+  ];
+  const columns = [
+    { header: "Tipo", width: 16 },
+    ...siteColumns,
+    { header: "Mes emitido", width: 15, center: true },
+    { header: "Fecha", width: 12, numFmt: "dd/mm/yyyy", center: true },
+    { header: "N° de guía", width: 12, center: true },
+    { header: "Referencia", width: 34 },
+    { header: "Productos", width: 10, quantity: true, center: true },
+    { header: "Monto (S/)", width: 14, numFmt: "#,##0.00", center: true },
+  ];
+  const sheet = addTableSheet(workbook, "Guías valorizadas", "", "", columns, rows.map(({ site, guide, group }) => [
+    GROUP_LABEL[group],
+    ...(single ? [] : [site.code, site.name]),
+    monthLabel,
+    /^\d{4}-\d{2}-\d{2}$/.test(guide.date) ? dateOf(guide.date) : guide.date,
+    guide.guide,
+    guide.reference,
+    guide.products,
+    guide.total ?? "",
+  ]), { bare: true });
+  if (!rows.length) return;
+  // Totales debajo de la tabla: la etiqueta en la columna anterior al monto.
+  const amountColumn = columns.length;
+  const total = (list: typeof rows) => Math.round(list.reduce((sum, r) => sum + (r.guide.total ?? 0), 0) * 100) / 100;
+  const totals = order.filter((group) => rows.some((r) => r.group === group)).map((group) => {
+    const list = rows.filter((r) => r.group === group);
+    return [`Total ${GROUP_LABEL[group]} (${list.length} ${list.length === 1 ? "guía" : "guías"})`, total(list)] as const;
+  });
+  sheet.addRow([]);
+  [...totals, [`Total general (${rows.length} ${rows.length === 1 ? "guía" : "guías"})`, total(rows)] as const].forEach(([label, value], index, all) => {
+    const row = sheet.addRow([]);
+    const labelCell = row.getCell(amountColumn - 1);
+    const valueCell = row.getCell(amountColumn);
+    labelCell.value = label;
+    valueCell.value = value;
+    valueCell.numFmt = "#,##0.00";
+    const strong = index === all.length - 1;
+    labelCell.font = { bold: true };
+    valueCell.font = { bold: true };
+    labelCell.alignment = { horizontal: "right", vertical: "middle" };
+    valueCell.alignment = { horizontal: "center", vertical: "middle" };
+    if (strong) {
+      labelCell.border = { top: { style: "thin" } };
+      valueCell.border = { top: { style: "thin" } };
+    }
+  });
+  if (rows.some((r) => r.guide.total === null)) {
+    sheet.addRow([]).getCell(1).value = "Algunas guías no traen su valor: vuelva a leer el SISMED del almacén.";
+  }
+};
 
 /** «Guias_salida_030S05_2026-10_06517_P_S_Panama.xlsx» (por guía) o «Guias_salida_lotes_…» (detallado). */
 export const guideReportFileName = (warehouseCode: string, month: string, site: string, detailed = true) =>
