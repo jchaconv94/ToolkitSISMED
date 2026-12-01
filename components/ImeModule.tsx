@@ -6,7 +6,7 @@ import {
 import { useAuth } from "../contexts/AuthContext";
 import { api } from "../services/api";
 import { readImeBook, type ImeBook } from "../services/imeBook";
-import { imeMonth, nextPeriod, periodLabel, periodOf, previousPeriod, totalDebt, type ImeBalances, type ImePeriod } from "../services/imeCalc";
+import { imeMonth, monthName, nextPeriod, periodLabel, periodOf, previousPeriod, totalDebt, type ImeBalances, type ImePeriod } from "../services/imeCalc";
 import {
   bookImportRows, depositedOf, imeApi, inputsOf,
   type ImeBookData, type ImeImportResult, type ImeMonthData, type ImeReport, type ImeSiteData, type ImeWebData,
@@ -40,6 +40,27 @@ const STATUS_LABEL: Record<Status, { label: string; tone: Tone }> = {
 
 /** El último mes cerrado: el IME de un mes se registra cuando el mes termina. */
 const lastClosedPeriod = (now = new Date()) => previousPeriod(periodOf(now.getFullYear(), now.getMonth() + 1));
+
+/** «junio y julio 2026», «diciembre 2025 y enero 2026». */
+const monthsLabel = (periods: ImePeriod[]) => {
+  const byYear = new Map<string, string[]>();
+  for (const p of [...periods].sort()) byYear.set(p.slice(0, 4), [...(byYear.get(p.slice(0, 4)) ?? []), monthName(p)]);
+  const parts = [...byYear].map(([year, names]) => `${names.length > 1 ? `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}` : names[0]} ${year}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} y ${parts[parts.length - 1]}` : parts[0] ?? "";
+};
+
+/**
+ * Deudas de meses anteriores que se pagaron en el mes: del libro, lo que leyó de MESES
+ * REGULARIZADOS; de la web, lo que bajó la deuda respecto del mes anterior.
+ */
+const debtsPaid = (report: ImeReport, prev: ImeBalances | null): Array<{ period: ImePeriod; amount: number; deducido?: boolean }> => {
+  if (report.data.kind === "libro") return (report.data as ImeBookData).pagos ?? [];
+  if (!prev) return [];
+  const now = new Map(report.balances.deudas.map((d) => [d.period, d.amount]));
+  return prev.deudas
+    .map((d) => ({ period: d.period, amount: Math.round((d.amount - (now.get(d.period) ?? 0)) * 100) / 100 }))
+    .filter((d) => d.amount > 0.004);
+};
 
 const dayOf = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split("-").reverse().join("/") : iso);
 
@@ -138,8 +159,24 @@ const MonthDetail: React.FC<{
                 {result.deuda.pendientes.map((p) => <p key={p.period} className="font-bold text-red-700">Debe {formatSoles(p.amount)} de {periodLabel(p.period)}</p>)}
               </div>
             )}
-            {book?.regularizacion && <p className="mt-2 text-[13px] text-slate-600">{book.regularizacion}</p>}
           </Section>
+          {book && (
+            <Section title="Deudas">
+              <div className="space-y-0.5 text-[13.5px]">
+                {(book.pagos ?? []).map((p) => (
+                  <p key={p.period} className="text-emerald-700">
+                    ✓ Pagó {formatSoles(p.amount)} de {periodLabel(p.period)}
+                    {p.deducido && <span className="text-slate-500"> (el libro no lo anotó: el depósito es justo esa deuda)</span>}
+                  </p>
+                ))}
+                {b.deudas.map((d) => <p key={d.period} className="font-bold text-red-700">Debe {formatSoles(d.amount)} de {periodLabel(d.period)}</p>)}
+                {!(book.pagos ?? []).length && !b.deudas.length && <p className="text-slate-500">No debe nada al cerrar el mes.</p>}
+              </div>
+              {book.regularizacion && (
+                <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-[12.5px] text-slate-600"><span className="font-bold">El libro dice:</span> {book.regularizacion}</p>
+              )}
+            </Section>
+          )}
           <Section title="Boletas">
             <p className="text-[13.5px] text-slate-700">
               {web
@@ -505,18 +542,25 @@ const SiteHistory: React.FC<{ reports: ImeReport[]; onOpen: (report: ImeReport) 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize("ime-registrados", 12);
 
-  const rows = useMemo(
-    () => [...reports]
+  const rows = useMemo(() => {
+    const byPeriod = new Map(reports.map((r) => [r.period, r]));
+    return [...reports]
       .sort((a, b) => b.period.localeCompare(a.period))
-      .map((r) => ({ report: r, period: r.period, year: r.period.slice(0, 4), source: r.source, depositado: depositedOf(r.data), debe: totalDebt(r.balances.deudas), meses: r.balances.deudas.length })),
-    [reports],
-  );
+      .map((r) => {
+        const paid = debtsPaid(r, byPeriod.get(previousPeriod(r.period))?.balances ?? null);
+        return {
+          report: r, period: r.period, year: r.period.slice(0, 4), source: r.source, depositado: depositedOf(r.data),
+          pagado: paid.reduce((sum, p) => sum + p.amount, 0), pagadoDe: monthsLabel(paid.map((p) => p.period)),
+          debe: totalDebt(r.balances.deudas), meses: r.balances.deudas.length, debeDe: monthsLabel(r.balances.deudas.map((d) => d.period)),
+        };
+      });
+  }, [reports]);
   const matchesShow = (r: (typeof rows)[number], value: string) => value === "all" || (value === "deuda" ? r.debe > 0.004 : r.source === value);
   const years = [...new Set(rows.map((r) => r.year))];
   const byYear = rows.filter((r) => year === "all" || r.year === year);
   const filteredRows = byYear.filter((r) => matchesShow(r, show));
   const { sorted: filtered, headSort } = useTableSort(filteredRows, {
-    period: (r) => r.period, source: (r) => r.source, depositado: (r) => r.depositado, debe: (r) => r.debe, meses: (r) => r.meses,
+    period: (r) => r.period, source: (r) => r.source, depositado: (r) => r.depositado, pagado: (r) => r.pagado, debe: (r) => r.debe,
   }, { firstDir: { period: "desc" } });
   useEffect(() => setPage(1), [year, show]);
   const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -547,8 +591,8 @@ const SiteHistory: React.FC<{ reports: ImeReport[]; onOpen: (report: ImeReport) 
                   <TableHeaderCell sort={headSort("period")}>Mes</TableHeaderCell>
                   <TableHeaderCell sort={headSort("source")}>Origen</TableHeaderCell>
                   <TableHeaderCell align="right" sort={headSort("depositado")}>Depositado</TableHeaderCell>
+                  <TableHeaderCell align="right" sort={headSort("pagado")}>Pagó deudas</TableHeaderCell>
                   <TableHeaderCell align="right" sort={headSort("debe")}>Debe al cierre</TableHeaderCell>
-                  <TableHeaderCell align="center" sort={headSort("meses")}>Meses que debe</TableHeaderCell>
                   <TableHeaderCell align="right"><span className="sr-only">Abrir</span></TableHeaderCell>
                 </tr>
               </thead>
@@ -558,8 +602,18 @@ const SiteHistory: React.FC<{ reports: ImeReport[]; onOpen: (report: ImeReport) 
                     <td className="px-4 font-bold capitalize text-slate-800">{periodLabel(r.period)}</td>
                     <td className="px-4"><StatusChip label={status(r).label} tone={status(r).tone} /></td>
                     <td className="px-4 text-right"><Money value={r.depositado} /></td>
-                    <td className="px-4 text-right"><Money value={r.debe} tone="danger" /></td>
-                    <td className="px-4 text-center"><MonthsOwed count={r.meses} /></td>
+                    <td className="px-4 py-2 text-right">
+                      {r.pagado > 0.004 ? (
+                        <>
+                          <span className="tabular-nums font-semibold text-emerald-700">{formatSoles(r.pagado)}</span>
+                          <span className="block text-[12px] text-slate-500">de {r.pagadoDe}</span>
+                        </>
+                      ) : <span className="text-slate-300">—</span>}
+                    </td>
+                    <td className="px-4 py-2 text-right">
+                      <Money value={r.debe} tone="danger" />
+                      {r.meses > 0 && <span className="block text-[12px] text-slate-500">de {r.debeDe}</span>}
+                    </td>
                     <td className="px-3 text-right"><ChevronRight className="ml-auto h-4 w-4 text-slate-300" /></td>
                   </tr>
                 ))}
@@ -575,7 +629,8 @@ const SiteHistory: React.FC<{ reports: ImeReport[]; onOpen: (report: ImeReport) 
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
                     <StatusChip label={status(r).label} tone={status(r).tone} />
                     <span className="text-slate-600">depositó <b className="tabular-nums">{formatSoles(r.depositado)}</b></span>
-                    {r.debe > 0.004 && <span className="font-bold text-red-600">debe {formatSoles(r.debe)} ({r.meses === 1 ? "1 mes" : `${r.meses} meses`})</span>}
+                    {r.pagado > 0.004 && <span className="text-emerald-700">pagó <b className="tabular-nums">{formatSoles(r.pagado)}</b> de {r.pagadoDe}</span>}
+                    {r.debe > 0.004 && <span className="font-bold text-red-600">debe {formatSoles(r.debe)} de {r.debeDe}</span>}
                   </div>
                 </div>
                 <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
