@@ -391,8 +391,9 @@ export const AnalysisExclusionsModule: React.FC = () => {
       {/* Main Table Card */}
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm md:overflow-hidden">
         {/* Barra: buscador, establecimiento (solo quien supervisa varios) y acciones. */}
-        <div ref={searchBar.ref} style={searchBar.style} className={`${stickyBarClass} flex items-center gap-2 rounded-t-2xl border-b border-slate-100 bg-white p-3 md:static md:px-4`}>
-          <TableSearch value={searchTerm} onChange={setSearchTerm} placeholder="Buscar por código, descripción o motivo..." />
+        <div ref={searchBar.ref} style={searchBar.style} className={`${stickyBarClass} flex items-center gap-2 rounded-t-2xl border-b border-slate-100 bg-white p-3 md:static md:flex-wrap md:px-4`}>
+          {/* Con poco ancho (tableta) los demás controles bajan a otra línea: el buscador se encogía a cero. */}
+          <TableSearch value={searchTerm} onChange={setSearchTerm} placeholder="Buscar por código, descripción o motivo..." className="md:min-w-[16rem]" />
 
           {canChangeFacility && (
             <div className="hidden w-72 md:block">
