@@ -75,9 +75,14 @@ describe("IME: lo que se lee del SISMED del establecimiento", () => {
     expect(r.otrasGuias).toBe(1);
   });
 
-  it("sin el ICI del mes dice qué hacer", () => {
+  it("sin el ICI del mes dice cuál es el último que tiene", () => {
     expect(() => readImeSismed({ tformdet: ICI }, "06515", "2027-02")).toThrow(ImeSismedError);
-    expect(() => readImeSismed({ tformdet: ICI }, "06515", "2027-02")).toThrow(/Genere el ICI del mes/);
+    expect(() => readImeSismed({ tformdet: ICI }, "06515", "2027-02")).toThrow(/no está el ICI de febrero 2027 .*el último ICI que tiene es el de enero 2027/);
+    expect(() => readImeSismed({ tformdet: ICI }, "06515", "2026-11")).toThrow(/tiene ICI de otros meses \(el último, de enero 2027\), pero no el de noviembre 2026/);
+  });
+
+  it("si el SISMED es de otros establecimientos, dice cuáles trae", () => {
+    expect(() => readImeSismed({ tformdet: ICI }, "06999", "2027-01")).toThrow(/ningún ICI de su establecimiento \(06999\): trae los de 06515, 06518\. Es la carpeta de otro SISMED/);
   });
 
   it("los meses que trae el TFORMDET para el establecimiento", () => {

@@ -37,7 +37,14 @@ const readFiles = async (files: SourceFiles, code: string, period: ImePeriod): P
     }
   };
   const [tformdet, tformato, tmovim, tmovimdet] = await Promise.all(["TFORMDET.DBF", "TFORMATO.DBF", "TMOVIM.DBF", "TMOVIMDET.DBF"].map(open));
-  return readImeSismed({ tformdet: tformdet!, tformato, tmovim, tmovimdet }, code, period);
+  try {
+    return readImeSismed({ tformdet: tformdet!, tformato, tmovim, tmovimdet }, code, period);
+  } catch (err) {
+    // Cuándo se guardó el archivo leído: dice si es el del ICI recién generado o uno anterior.
+    const saved = files["TFORMDET.DBF"]?.lastModified;
+    if (err instanceof ImeSismedError && saved) throw new ImeSismedError(`${err.message} (El TFORMDET.DBF que se leyó se guardó por última vez ${fmtDateTime(new Date(saved).toISOString())}.)`);
+    throw err;
+  }
 };
 
 /** Pantalla para leer el SISMED antes del asistente. */

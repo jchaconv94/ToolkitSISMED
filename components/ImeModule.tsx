@@ -19,7 +19,10 @@ import { CustomSelect } from "./ui/CustomSelect";
 import { LoadMoreSentinel, useIncrementalCount } from "./ui/IncrementalList";
 import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
 import { TablePagination, usePageSize } from "./ui/TablePagination";
-import { EmptyState, KpiCard, KpiStrip, StatusChip, TableHeaderCell, TableSearch, UnderlineTabs, useTableSort, type Tone } from "./ui/kit";
+import {
+  EmptyState, KpiCard, KpiStrip, MobileFilterButton, SheetGroupTitle, SheetOption, StatusChip, TableHeaderCell, TableSearch, UnderlineTabs, useTableSort, type Tone,
+} from "./ui/kit";
+import { BottomSheet } from "./ui/BottomSheet";
 
 /**
  * IME de farmacia (docs/IME_FARMACIA.md). El responsable de farmacia entra directo a su IME del
@@ -245,6 +248,7 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ code: string; site: ImeSiteData } | null>(null);
   const [importing, setImporting] = useState<{ book: ImeBook; fileName: string } | null>(null);
@@ -306,6 +310,14 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
   const debtTotal = withDebt.reduce((s, r) => s + (r.debe ?? 0), 0);
   const longDebt = withDebt.filter((r) => r.meses >= 3).length;
   const count = (s: string) => rows.filter((r) => r.status === s).length;
+
+  const statusOptions = [
+    { value: "all", label: "Todos", count: rows.length },
+    { value: "falta", label: STATUS_LABEL.falta.label, count: count("falta") },
+    { value: "web", label: STATUS_LABEL.web.label, count: count("web") },
+    { value: "libro", label: STATUS_LABEL.libro.label, count: count("libro") },
+    { value: "deuda", label: "Con deuda", count: withDebt.length },
+  ];
 
   const periodOptions = useMemo(() => {
     const set = new Set([...(data?.periods ?? []), lastClosedPeriod(), period]);
@@ -386,17 +398,9 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
           <div className="rounded-2xl border border-slate-200 bg-white shadow-sm md:overflow-hidden">
             <div className="flex items-center gap-2 border-b border-slate-100 p-3 sm:px-4">
               <TableSearch value={search} onChange={setSearch} placeholder="Buscar establecimiento, código o microred" className="md:min-w-[16rem]" />
+              <MobileFilterButton onClick={() => setFiltersOpen(true)} active={status !== "all"} />
               <div className="ml-auto hidden md:block">
-                <CustomSelect
-                  size="md" prefix="Estado" ariaLabel="Estado" containerClassName="w-60" value={status} onChange={setStatus}
-                  options={[
-                    { value: "all", label: "Todos", count: rows.length },
-                    { value: "falta", label: STATUS_LABEL.falta.label, count: count("falta") },
-                    { value: "web", label: STATUS_LABEL.web.label, count: count("web") },
-                    { value: "libro", label: STATUS_LABEL.libro.label, count: count("libro") },
-                    { value: "deuda", label: "Con deuda", count: withDebt.length },
-                  ]}
-                />
+                <CustomSelect size="md" prefix="Estado" ariaLabel="Estado" containerClassName="w-60" value={status} onChange={setStatus} options={statusOptions} />
               </div>
             </div>
             {loading && !data ? (
@@ -475,7 +479,122 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
           onClose={() => setOpen(null)}
         />
       )}
+      <BottomSheet open={filtersOpen} title="Filtros" onClose={() => setFiltersOpen(false)}>
+        <SheetGroupTitle first>Estado</SheetGroupTitle>
+        <div className="space-y-1">
+          {statusOptions.map((o) => <SheetOption key={o.value} active={status === o.value} label={o.label} count={o.count} onClick={() => { setStatus(o.value); setFiltersOpen(false); }} />)}
+        </div>
+      </BottomSheet>
       {importing && <ImportDialog book={importing.book} fileName={importing.fileName} onClose={() => setImporting(null)} onDone={() => void load()} />}
+    </div>
+  );
+};
+
+const HISTORY_SHOW = [
+  { value: "all", label: "Todos los meses" },
+  { value: "deuda", label: "Con deuda" },
+  { value: "libro", label: "Del libro" },
+  { value: "web", label: "Registrados en la web" },
+] as const;
+
+/** Los IME guardados de un establecimiento: tabla con filtros, orden y páginas; tarjetas en el celular. */
+const SiteHistory: React.FC<{ reports: ImeReport[]; onOpen: (report: ImeReport) => void }> = ({ reports, onOpen }) => {
+  const [year, setYear] = useState("all");
+  const [show, setShow] = useState("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePageSize("ime-registrados", 12);
+
+  const rows = useMemo(
+    () => [...reports]
+      .sort((a, b) => b.period.localeCompare(a.period))
+      .map((r) => ({ report: r, period: r.period, year: r.period.slice(0, 4), source: r.source, depositado: depositedOf(r.data), debe: totalDebt(r.balances.deudas), meses: r.balances.deudas.length })),
+    [reports],
+  );
+  const matchesShow = (r: (typeof rows)[number], value: string) => value === "all" || (value === "deuda" ? r.debe > 0.004 : r.source === value);
+  const years = [...new Set(rows.map((r) => r.year))];
+  const byYear = rows.filter((r) => year === "all" || r.year === year);
+  const filteredRows = byYear.filter((r) => matchesShow(r, show));
+  const { sorted: filtered, headSort } = useTableSort(filteredRows, {
+    period: (r) => r.period, source: (r) => r.source, depositado: (r) => r.depositado, debe: (r) => r.debe, meses: (r) => r.meses,
+  }, { firstDir: { period: "desc" } });
+  useEffect(() => setPage(1), [year, show]);
+  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const mobile = useIncrementalCount(filtered.length, `${year}|${show}`, 12);
+
+  const yearOptions = [{ value: "all", label: "Todos", count: rows.length }, ...years.map((y) => ({ value: y, label: y, count: rows.filter((r) => r.year === y).length }))];
+  const showOptions = HISTORY_SHOW.map((o) => ({ value: o.value, label: o.label, count: byYear.filter((r) => matchesShow(r, o.value)).length }));
+  const status = (r: (typeof rows)[number]) => STATUS_LABEL[r.source];
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm md:overflow-hidden">
+      <div className="flex items-center gap-2 border-b border-slate-100 p-3 sm:px-4">
+        <p className="text-[13px] font-semibold text-slate-500">{filtered.length === 1 ? "1 mes" : `${filtered.length} meses`}</p>
+        <MobileFilterButton className="ml-auto md:hidden" onClick={() => setFiltersOpen(true)} active={year !== "all" || show !== "all"} />
+        <div className="ml-auto hidden gap-2 md:flex">
+          <CustomSelect size="md" prefix="Año" ariaLabel="Año" containerClassName="w-40" value={year} onChange={setYear} options={yearOptions} />
+          <CustomSelect size="md" prefix="Mostrar" ariaLabel="Mostrar" containerClassName="w-72" value={show} onChange={setShow} options={showOptions} />
+        </div>
+      </div>
+      {filtered.length === 0 ? (
+        <EmptyState icon={<ClipboardList className="h-6 w-6" />} title="Ningún mes coincide" description="Pruebe con otro año o filtro." />
+      ) : (
+        <>
+          <div className="hidden md:block">
+            <table className="w-full text-[13px]">
+              <thead className="bg-slate-50">
+                <tr>
+                  <TableHeaderCell sort={headSort("period")}>Mes</TableHeaderCell>
+                  <TableHeaderCell sort={headSort("source")}>Origen</TableHeaderCell>
+                  <TableHeaderCell align="right" sort={headSort("depositado")}>Depositado</TableHeaderCell>
+                  <TableHeaderCell align="right" sort={headSort("debe")}>Debe al cierre</TableHeaderCell>
+                  <TableHeaderCell align="center" sort={headSort("meses")}>Meses que debe</TableHeaderCell>
+                  <TableHeaderCell align="right"><span className="sr-only">Abrir</span></TableHeaderCell>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {pageRows.map((r) => (
+                  <tr key={r.period} onClick={() => onOpen(r.report)} className="h-[54px] cursor-pointer hover:bg-slate-50/80">
+                    <td className="px-4 font-bold capitalize text-slate-800">{periodLabel(r.period)}</td>
+                    <td className="px-4"><StatusChip label={status(r).label} tone={status(r).tone} /></td>
+                    <td className="px-4 text-right"><Money value={r.depositado} /></td>
+                    <td className="px-4 text-right"><Money value={r.debe} tone="danger" /></td>
+                    <td className="px-4 text-center"><MonthsOwed count={r.meses} /></td>
+                    <td className="px-3 text-right"><ChevronRight className="ml-auto h-4 w-4 text-slate-300" /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <TablePagination page={page} pageSize={pageSize} total={filtered.length} onPageChange={setPage} onPageSizeChange={setPageSize} itemLabel="meses" />
+          </div>
+          <div className="divide-y divide-slate-100 md:hidden">
+            {filtered.slice(0, mobile.count).map((r) => (
+              <button key={r.period} type="button" onClick={() => onOpen(r.report)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[15px] font-bold capitalize text-slate-800">{periodLabel(r.period)}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+                    <StatusChip label={status(r).label} tone={status(r).tone} />
+                    <span className="text-slate-600">depositó <b className="tabular-nums">{formatSoles(r.depositado)}</b></span>
+                    {r.debe > 0.004 && <span className="font-bold text-red-600">debe {formatSoles(r.debe)} ({r.meses === 1 ? "1 mes" : `${r.meses} meses`})</span>}
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
+              </button>
+            ))}
+            <LoadMoreSentinel hasMore={mobile.hasMore} onLoadMore={mobile.loadMore} shown={mobile.count} total={filtered.length} itemLabel="meses" />
+          </div>
+        </>
+      )}
+      <BottomSheet open={filtersOpen} title="Filtros" onClose={() => setFiltersOpen(false)}>
+        <SheetGroupTitle first>Año</SheetGroupTitle>
+        <div className="space-y-1">
+          {yearOptions.map((o) => <SheetOption key={o.value} active={year === o.value} label={o.label} count={o.count} onClick={() => { setYear(o.value); setFiltersOpen(false); }} />)}
+        </div>
+        <SheetGroupTitle>Mostrar</SheetGroupTitle>
+        <div className="space-y-1">
+          {showOptions.map((o) => <SheetOption key={o.value} active={show === o.value} label={o.label} count={o.count} onClick={() => { setShow(o.value); setFiltersOpen(false); }} />)}
+        </div>
+      </BottomSheet>
     </div>
   );
 };
@@ -530,18 +649,7 @@ const SiteView: React.FC<{ username: string; site: { code: string; name: string 
       ) : history.length === 0 ? (
         <EmptyState icon={<ClipboardList className="h-6 w-6" />} title="Todavía no hay IME" description="Aquí aparecerán sus IME guardados." />
       ) : (
-        <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-white shadow-sm">
-          {history.map((r) => (
-            <button key={r.period} type="button" onClick={() => setOpen(r)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50/80">
-              <div className="min-w-0 flex-1">
-                <p className="text-[15px] font-bold capitalize text-slate-800">{periodLabel(r.period)}</p>
-                <p className="text-[13px] text-slate-600">depositó <b className="tabular-nums">{formatSoles(depositedOf(r.data))}</b>{totalDebt(r.balances.deudas) > 0.004 && <> · <span className="font-bold text-red-600">debe {formatSoles(totalDebt(r.balances.deudas))}</span></>}</p>
-              </div>
-              <StatusChip label={STATUS_LABEL[r.source].label} tone={STATUS_LABEL[r.source].tone} />
-              <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
-            </button>
-          ))}
-        </div>
+        <SiteHistory reports={history} onOpen={setOpen} />
       )}
       {open && (
         <MonthDetail

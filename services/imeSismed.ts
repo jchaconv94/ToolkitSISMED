@@ -13,7 +13,7 @@
  *   (`countsForIme`); las demás se cuentan aparte para decirlo.
  */
 import { dbfField, dbfRecords, type DbfTable } from "./dbfFile";
-import { countsForIme, monthName, round2, type ImeGuide, type ImePeriod } from "./imeCalc";
+import { countsForIme, periodLabel, round2, type ImeGuide, type ImePeriod } from "./imeCalc";
 import type { ImeSismedData } from "./imeStore";
 
 export class ImeSismedError extends Error {}
@@ -52,6 +52,36 @@ export const sismedPeriods = (tformdet: DbfTable, site: string): ImePeriod[] => 
   return [...months].sort().reverse();
 };
 
+/** Los establecimientos (código de 5 cifras) que trae el TFORMDET. */
+const sitesIn = (tformdet: DbfTable): string[] => {
+  const sites = new Set<string>();
+  for (const r of dbfRecords(tformdet, ["CODIGO_PRE"] as const)) {
+    const code = text(r.CODIGO_PRE).slice(0, 5);
+    if (/^\d{5}$/.test(code)) sites.add(code);
+  }
+  return [...sites].sort();
+};
+
+/**
+ * Qué decir cuando el TFORMDET no trae el mes del establecimiento: el último ICI que sí tiene o,
+ * si no tiene ninguno, de qué establecimientos es ese SISMED (otra carpeta, otro SISMED).
+ */
+const missingMonthMessage = (tformdet: DbfTable, site: string, period: ImePeriod): string => {
+  const months = sismedPeriods(tformdet, site);
+  if (months.length) {
+    const last = months[0];
+    const have = last > period
+      ? `tiene ICI de otros meses (el último, de ${periodLabel(last)}), pero no el de ${periodLabel(period)}`
+      : `el último ICI que tiene es el de ${periodLabel(last)}`;
+    return `En este SISMED no está el ICI de ${periodLabel(period)} de su establecimiento (${site}): ${have}. Si ya lo generó, cierre el SISMED y vuelva a leer. Si sigue igual, puede que esta no sea la carpeta DATOS del SISMED donde lo generó: elija la correcta.`;
+  }
+  const sites = sitesIn(tformdet);
+  if (!sites.length) return "El TFORMDET.DBF de esta carpeta no tiene ningún ICI. Elija la carpeta DATOS del SISMED donde se genera el ICI de su establecimiento.";
+  const shown = sites.slice(0, 4).join(", ");
+  const more = sites.length > 4 ? ` y ${sites.length - 4} más` : "";
+  return `Este SISMED no tiene ningún ICI de su establecimiento (${site}): trae los de ${shown}${more}. Es la carpeta de otro SISMED: elija la carpeta DATOS del SISMED de su establecimiento.`;
+};
+
 /** Lee un mes del SISMED del establecimiento. Lanza `ImeSismedError` si el mes no está. */
 export const readImeSismed = (tables: ImeSismedTables, site: string, period: ImePeriod, now: Date = new Date()): ImeSismedRead => {
   const { tformdet, tformato, tmovim, tmovimdet } = tables;
@@ -72,9 +102,7 @@ export const readImeSismed = (tables: ImeSismedTables, site: string, period: Ime
     sis += num(r.SIS) * precio;
     interv += num(r.INTERSAN) * precio;
   }
-  if (!rows) {
-    throw new ImeSismedError(`El SISMED todavía no tiene el ICI de ${monthName(period)} de este establecimiento. Genere el ICI del mes en el SISMED y vuelva a leer.`);
-  }
+  if (!rows) throw new ImeSismedError(missingMonthMessage(tformdet, site, period));
 
   const recetas = { demanda: 0, sis: 0, interv: 0, exoneraciones: 0, donaciones: 0 };
   if (tformato && has(tformato, "CODIGO_PRE", "ANNOMES", "REC_VTAS", "REC_SIS", "REC_INTS")) {
