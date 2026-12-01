@@ -726,27 +726,39 @@ export const EstablishmentsReport: React.FC<{
     />
   );
   const eessColumns: Column<EstablishmentSummary>[] = [
-    { key: "name", label: "Establecimiento", sort: (r) => r.name, render: (r) => (
-      <span className="flex items-center gap-2">
-        <CodeChip code={r.code} />
-        <span className="font-semibold text-slate-900">{r.name}</span>
-        <KindChip kind={pharmacyKind(r.code, ctx.facilityType(r.code))} />
-        {pharmaciesOf.get(r.code) && <span className="whitespace-nowrap text-[11.5px] font-semibold text-slate-400">{pharmaciesOf.get(r.code)!.length} farmacias</span>}
-      </span>
-    ) },
+    { key: "name", label: "Establecimiento", sort: (r) => r.name, render: (r) => {
+      // El tipo y las farmacias van debajo del nombre, como el producto en ProductCell:
+      // así la columna no ensancha la tabla y no se corta a 1280 px (auditoría del 2026-12-01).
+      const kind = pharmacyKind(r.code, ctx.facilityType(r.code));
+      const pharmacies = pharmaciesOf.get(r.code);
+      return (
+        <span className="flex min-w-0 items-start gap-2">
+          <CodeChip code={r.code} />
+          <span className="min-w-0">
+            <span className="block font-semibold leading-snug text-slate-900">{r.name}</span>
+            {(kind || pharmacies) && (
+              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <KindChip kind={kind} />
+                {pharmacies && <span className="whitespace-nowrap text-[11.5px] font-semibold text-slate-400">{pharmacies.length} farmacias</span>}
+              </span>
+            )}
+          </span>
+        </span>
+      );
+    } },
     { key: "microred", label: "Microred", sort: (r) => r.microred, render: (r) => <span className="text-[12.5px] text-slate-500">{r.microred}</span> },
-    { key: "mix", label: "Situación", render: (r) => <StackBar parts={statusParts(r)} className="h-2.5 w-32" /> },
+    { key: "mix", label: "Situación", render: (r) => <StackBar parts={statusParts(r)} className="h-2.5 w-24" /> },
     ...situationColumns<EstablishmentSummary>((r) => r),
-    { key: "pct", label: "Disponibilidad", sort: (r) => r.pct, firstDir: "desc", render: (r) => <PctBar pct={r.pct} color={LEVEL_COLOR[r.level]} /> },
+    { key: "pct", label: "Disponibilidad", sort: (r) => r.pct, firstDir: "desc", render: (r) => <PctBar pct={r.pct} color={LEVEL_COLOR[r.level]} width="w-16" /> },
     { key: "level", label: "Nivel", render: (r) => <LevelChip level={r.level} /> },
     { key: "go", label: "", render: () => <ChevronRight className="h-4 w-4 text-slate-300" /> },
   ];
   const mrColumns: Column<MicroredSummary>[] = [
     { key: "microred", label: "Microred", sort: (r) => r.microred, render: (r) => <span className="font-semibold text-slate-900">{r.microred}</span> },
     { key: "establishments", label: "Establec.", align: "right", sort: (r) => r.establishments, render: (r) => <span className="font-mono">{r.establishments}</span> },
-    { key: "mix", label: "Situación", render: (r) => <StackBar parts={statusParts(r.counts)} className="h-2.5 w-32" /> },
+    { key: "mix", label: "Situación", render: (r) => <StackBar parts={statusParts(r.counts)} className="h-2.5 w-24" /> },
     ...situationColumns<MicroredSummary>((r) => r.counts),
-    { key: "pct", label: "Disponibilidad", sort: (r) => r.pct, firstDir: "desc", render: (r) => <PctBar pct={r.pct} color={LEVEL_COLOR[r.level]} /> },
+    { key: "pct", label: "Disponibilidad", sort: (r) => r.pct, firstDir: "desc", render: (r) => <PctBar pct={r.pct} color={LEVEL_COLOR[r.level]} width="w-16" /> },
     { key: "level", label: "Nivel", render: (r) => <LevelChip level={r.level} /> },
   ];
   const untypedBanner = untyped.length > 0 && (
@@ -765,7 +777,7 @@ export const EstablishmentsReport: React.FC<{
       {view === "eess" ? (
     <ReportTable
       rows={eess}
-      minWidth={1150}
+      minWidth={1000}
       subRows={(r) => pharmaciesOf.get(r.code)}
       subLabel="farmacias y puestos"
       columns={eessColumns}
@@ -804,7 +816,7 @@ export const EstablishmentsReport: React.FC<{
   ) : (
     <ReportTable
       rows={mrs}
-      minWidth={1100}
+      minWidth={900}
       columns={mrColumns}
       excel={{ name: "Microredes", title: "Disponibilidad por microred", subtitle: ctx.reportTitle, columns: [
           { header: "Microred", width: 28, align: "left", value: (r) => r.microred }, { header: "Establecimientos", width: 14, fmt: "int", value: (r) => r.establishments },
@@ -830,7 +842,7 @@ export const EstablishmentsReport: React.FC<{
           title="Fuera del análisis"
           info={<P>Establecimientos desmarcados en «Establecimientos del análisis» (la lista la definen la DIRESA y cada UNGET): no cuentan en la disponibilidad de la microred ni de la UNGET, ni en los demás reportes. Se calculan aparte, con la misma fórmula. Los centros de salud mental comunitario van fuera por omisión.</P>}
           rows={ctx.outside.establishments}
-          minWidth={1150}
+          minWidth={1000}
           columns={eessColumns}
           rowKey={(r) => r.code}
           itemLabel="establecimientos"
@@ -1637,7 +1649,6 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
         searchOf={(r) => `${r.item.medCode} ${r.item.description} ${whereOf(r.item)} ${r.lot.lot}`}
         placeholder="Buscar producto, lote o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
-        minWidth={1050}
         toolbar={<><Pills value={bucket} onChange={setBucket} options={[{ value: "URGENT", label: "Próximos 12 meses" }, ...EXPIRY_BUCKETS.map((b) => ({ value: b, label: EXPIRY_BUCKET_LABEL[b], count: risk.byBucket[b].lots })), { value: "NOUSE", label: "Sin consumo" }, ...(ctx.hasOutflows ? [{ value: "STILL" as const, label: "Sin ningún movimiento", count: risk.stillLots }] : []), { value: "ALL", label: "Todos" }]} />{est && <button type="button" onClick={() => setEst(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}</>}
         card={(r) => (
           <>
@@ -1739,7 +1750,6 @@ export const ConsumptionReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => 
           placeholder="Buscar producto o establecimiento…"
           onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
           toolbar={<button type="button" onClick={() => setXyz("ALL")} className="h-9 shrink-0 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50">Volver a los picos</button>}
-          minWidth={1000}
           card={(r) => (
             <>
               <ProductCell code={r.item.medCode} description={r.item.description} sub={r.item.name} />
@@ -1765,7 +1775,6 @@ export const ConsumptionReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => 
         placeholder="Buscar producto o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
         toolbar={peakMonth !== null ? <button type="button" onClick={() => setPeakMonth(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button> : undefined}
-        minWidth={1050}
         card={(r) => (
           <>
             <ProductCell code={r.item.medCode} description={r.item.description} sub={r.item.name} />
@@ -1917,7 +1926,6 @@ export const AbcReport: React.FC<{ ctx: ReportContext; onProduct: (g: ProductGap
         searchOf={(r) => `${r.medCode} ${r.description}`}
         placeholder="Buscar producto o código…"
         onRowClick={openRow}
-        minWidth={1050}
         card={(r) => (
           <>
             <div className="flex items-start gap-2"><div className="min-w-0 flex-1"><ProductCell code={r.medCode} description={r.description} /></div><span className="rounded-md bg-teal-50 px-2 py-0.5 font-mono text-[12px] font-black text-teal-800">{classOf(r)}</span></div>
@@ -2032,7 +2040,6 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
         placeholder="Buscar producto o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
         toolbar={est || band ? <button type="button" onClick={() => { setEst(null); setBand(null); }} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button> : undefined}
-        minWidth={1050}
         card={(r) => (
           <>
             <ProductCell code={r.item.medCode} description={r.item.description} sub={r.item.name} />
@@ -2137,7 +2144,7 @@ export const RedistributionReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) 
   // Una fila, un dato por celda (NN/g, Carbon, PatternFly): el detalle y la edición, en el panel.
   const columns: Column<PlanView>[] = [
     { key: "description", label: "Producto", sort: (r) => r.to.description, render: (r) => <span className={r.excluded ? "opacity-45" : ""}><ProductCell code={r.to.medCode} description={r.to.description} /></span> },
-    { key: "to", label: "Recibe", sort: (r) => r.to.name, render: (r) => <span className={`block max-w-[240px] ${r.excluded ? "opacity-45" : ""}`}><span className="block truncate font-semibold text-slate-800">{r.site ? whereOf(r.to) : r.to.name}</span><span className="block text-[11.5px] text-slate-500">Stock {formatNumber(r.to.stock)} · CPA {dec(r.to.cpa)}</span></span> },
+    { key: "to", label: "Recibe", sort: (r) => r.to.name, render: (r) => <span className={`block max-w-[200px] ${r.excluded ? "opacity-45" : ""}`}><span className="block truncate font-semibold text-slate-800">{r.site ? whereOf(r.to) : r.to.name}</span><span className="block text-[11.5px] text-slate-500">Stock {formatNumber(r.to.stock)} · CPA {dec(r.to.cpa)}</span></span> },
     { key: "status", label: "Situación", sort: (r) => STATUS_ORDER.indexOf(r.to.status), render: (r) => <StatusPill status={r.to.status} /> },
     { key: "need", label: "Necesita", sort: (r) => r.need, firstDir: "desc", render: (r) => <span className="font-mono font-bold text-slate-900">{formatNumber(r.need)}</span> },
     { key: "others", label: "De otros", sort: (r) => units(r, "donor") + units(r, "internal"), firstDir: "desc", render: (r) => { const n = units(r, "donor") + units(r, "internal"); return <span className={`font-mono ${n ? "font-bold text-blue-700" : "text-slate-300"}`}>{formatNumber(n)}</span>; } },
@@ -2208,7 +2215,7 @@ export const RedistributionReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) 
         searchOf={(r) => `${r.to.medCode} ${r.to.description} ${r.to.name} ${r.sources.map((x) => plan.pools[x.pool]?.item.name).join(" ")}`}
         placeholder="Buscar producto o establecimiento…"
         onRowClick={(r, list) => setOpenKey({ key: r.key, list: list.map((x) => x.key) })}
-        minWidth={1100}
+        minWidth={1000}
         toolbar={(
           <div className="flex shrink-0 items-center gap-2">
             {pick && <button type="button" onClick={() => setPick(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}
@@ -2425,7 +2432,6 @@ export const WarehouseReport: React.FC<{ ctx: ReportContext; onProduct: (g: Prod
         searchOf={(r) => `${r.item.medCode} ${r.item.description}`}
         placeholder="Buscar producto o código…"
         onRowClick={(r, list) => openProduct(r.item.medCode, list.map((x) => x.item.medCode))}
-        minWidth={1050}
         card={(r) => (
           <>
             <ProductCell code={r.item.medCode} description={r.item.description} />

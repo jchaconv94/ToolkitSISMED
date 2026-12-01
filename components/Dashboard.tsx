@@ -212,52 +212,55 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                 </div>
             </div>
             
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* En el celular cada selector ocupa todo el ancho y sus opciones se reparten (con el texto
+                en dos líneas si no entra); antes medían 741 px en una tarjeta de 364 y quedaban
+                cortados fuera de la pantalla (2026-12-01). */}
+            <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
                 {/* Switch 1: Horizon (Inicial vs Proyectado Simple vs Proyectado Ajustado) */}
-                <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200/80 text-xs font-bold">
+                <div className="grid grid-cols-3 sm:inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200/80 text-xs font-bold">
                     <button
                         onClick={() => onViewModeChange?.('INITIAL')}
-                        className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                        className={`px-2 sm:px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 text-center leading-tight sm:whitespace-nowrap ${
                             viewMode === 'INITIAL'
                                 ? 'bg-white text-teal-900 shadow-sm border border-slate-200 font-black'
                                 : 'text-slate-500 hover:text-slate-800'
                         }`}
                         title="Stock Actual con CPA Simple (sin pedidos)"
                     >
-                        <span className={`h-2 w-2 rounded-full ${viewMode === 'INITIAL' ? 'bg-teal-500' : 'bg-slate-300'}`} />
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${viewMode === 'INITIAL' ? 'bg-teal-500' : 'bg-slate-300'}`} />
                         Stock Inicial
                     </button>
                     <button
                         onClick={() => onViewModeChange?.('PROJECTED_SIMPLE')}
-                        className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                        className={`px-2 sm:px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 text-center leading-tight sm:whitespace-nowrap ${
                             viewMode === 'PROJECTED_SIMPLE'
                                 ? 'bg-white text-blue-900 shadow-sm border border-slate-200 font-black'
                                 : 'text-slate-500 hover:text-slate-800'
                         }`}
                         title="Proyectado con pedido validado evaluado con CPA Simple (sin ajustes)"
                     >
-                        <span className={`h-2 w-2 rounded-full ${viewMode === 'PROJECTED_SIMPLE' ? 'bg-blue-500' : 'bg-slate-300'}`} />
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${viewMode === 'PROJECTED_SIMPLE' ? 'bg-blue-500' : 'bg-slate-300'}`} />
                         Proyectado (CPA Simple)
                     </button>
                     <button
                         onClick={() => onViewModeChange?.('PROJECTED_ADJUSTED')}
-                        className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                        className={`px-2 sm:px-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 text-center leading-tight sm:whitespace-nowrap ${
                             viewMode === 'PROJECTED_ADJUSTED'
                                 ? 'bg-white text-purple-900 shadow-sm border border-slate-200 font-black'
                                 : 'text-slate-500 hover:text-slate-800'
                         }`}
                         title="Proyectado con pedido validado evaluado con CPA Ajustado por atipicidades"
                     >
-                        <span className={`h-2 w-2 rounded-full ${viewMode === 'PROJECTED_ADJUSTED' ? 'bg-purple-500' : 'bg-slate-300'}`} />
+                        <span className={`h-2 w-2 shrink-0 rounded-full ${viewMode === 'PROJECTED_ADJUSTED' ? 'bg-purple-500' : 'bg-slate-300'}`} />
                         Proyectado (CPA Ajust.)
                     </button>
                 </div>
 
                 {/* Switch 2: Scope (Todos vs DME) */}
-                <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200/80 text-xs font-bold">
+                <div className="grid grid-cols-2 sm:inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200/80 text-xs font-bold">
                     <button
                         onClick={() => onScopeFilterChange?.('ALL')}
-                        className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
+                        className={`px-2 sm:px-3 py-1.5 rounded-lg transition-all text-center leading-tight sm:whitespace-nowrap ${
                             scopeFilter === 'ALL' || !scopeFilter
                                 ? 'bg-white text-slate-900 shadow-sm border border-slate-200 font-black'
                                 : 'text-slate-500 hover:text-slate-800'
@@ -267,7 +270,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                     </button>
                     <button
                         onClick={() => onScopeFilterChange?.('DME')}
-                        className={`px-3 py-1.5 rounded-lg transition-all whitespace-nowrap ${
+                        className={`px-2 sm:px-3 py-1.5 rounded-lg transition-all text-center leading-tight sm:whitespace-nowrap ${
                             scopeFilter === 'DME'
                                 ? 'bg-indigo-600 text-white shadow-sm font-black'
                                 : 'text-slate-500 hover:text-slate-800'

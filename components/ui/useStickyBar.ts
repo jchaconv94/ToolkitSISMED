@@ -3,6 +3,13 @@ import { CSSProperties, useEffect, useRef, useState } from "react";
 /** Clases de una barra de buscador y filtros que se queda arriba al bajar (solo en el celular). */
 export const stickyBarClass = "sticky -top-2.5 z-20";
 
+/**
+ * Hasta qué ancho la barra pegada se estira a los bordes: el celular, donde no hay barra lateral.
+ * En escritorio una barra que sigue pegada (Consulta Stock) se queda como está: estirarla la metía
+ * debajo de la barra lateral (el buscador salía cortado) y la hacía parpadear (2026-12-01).
+ */
+const STRETCH_QUERY = "(max-width: 767.98px)";
+
 const scrollParentOf = (node: HTMLElement): HTMLElement | Window => {
   let current = node.parentElement;
   while (current) {
@@ -18,7 +25,11 @@ const scrollParentOf = (node: HTMLElement): HTMLElement | Window => {
  * como la cabecera de la app (pedido del usuario, 2026-10-05).
  *
  * Se usa con `stickyBarClass` (más el `md:static` o `sm:static` que corresponda): la barra solo
- * se estira cuando de verdad está pegada, así que en escritorio, donde es estática, no hace nada.
+ * se estira cuando de verdad está pegada y solo en el celular (`STRETCH_QUERY`).
+ *
+ * Pegada **no cambia el espacio que ocupa**: el relleno que gana arriba y abajo se descuenta del
+ * margen inferior. Si cambiaba de alto, el contenido de abajo se movía, la barra se despegaba,
+ * volvía a su alto, se pegaba otra vez… y parpadeaba (sobre todo al final de una página corta).
  *
  *   const bar = useStickyBar<HTMLDivElement>();
  *   <div ref={bar.ref} style={bar.style} className={`${stickyBarClass} bg-white md:static`}>…</div>
@@ -27,8 +38,8 @@ export const useStickyBar = <T extends HTMLElement>() => {
   // Ref de función: la barra puede aparecer después (al terminar de cargar) y hay que engancharla.
   const [node, ref] = useState<T | null>(null);
   const [edges, setEdges] = useState<{ left: number; right: number } | null>(null);
-  /** Relleno propio de la barra (sin pegar): una barra sin relleno, fuera de una tarjeta, lo gana al pegarse. */
-  const basePadding = useRef({ x: 0, y: 0 });
+  /** Relleno y margen inferior propios de la barra (sin pegar): una barra sin relleno lo gana al pegarse. */
+  const base = useRef({ x: 0, top: 0, bottom: 0, marginBottom: 0 });
 
   useEffect(() => {
     if (!node) { setEdges(null); return; }
@@ -39,11 +50,13 @@ export const useStickyBar = <T extends HTMLElement>() => {
       frame = 0;
       const style = getComputedStyle(node);
       const parent = node.parentElement;
-      if (style.position !== "sticky" || !parent) { setEdges(null); return; }
+      if (style.position !== "sticky" || !parent || !window.matchMedia(STRETCH_QUERY).matches) { setEdges(null); return; }
       if (!node.style.marginLeft) {
-        basePadding.current = {
+        base.current = {
           x: Math.min(parseFloat(style.paddingLeft) || 0, parseFloat(style.paddingRight) || 0),
-          y: Math.min(parseFloat(style.paddingTop) || 0, parseFloat(style.paddingBottom) || 0),
+          top: parseFloat(style.paddingTop) || 0,
+          bottom: parseFloat(style.paddingBottom) || 0,
+          marginBottom: parseFloat(style.marginBottom) || 0,
         };
       }
       const rootTop = root instanceof Window ? 0 : root.getBoundingClientRect().top;
@@ -55,11 +68,14 @@ export const useStickyBar = <T extends HTMLElement>() => {
       const stuck = (Math.abs(barTop - (rootTop + top)) < 1.5 || Math.abs(barTop - (rootTop + rootPadding + top)) < 1.5)
         && (root instanceof Window ? window.scrollY : root.scrollTop) > 0;
       if (!stuck) { setEdges(null); return; }
-      // Desde el contenido del contenedor hasta los bordes de la pantalla.
+      // Desde el contenido del contenedor hasta los bordes del área que se desplaza (en el
+      // celular, la pantalla): nunca por debajo de una barra lateral.
       const box = parent.getBoundingClientRect();
       const parentStyle = getComputedStyle(parent);
-      const left = box.left + parseFloat(parentStyle.borderLeftWidth) + parseFloat(parentStyle.paddingLeft);
-      const right = document.documentElement.clientWidth - (box.right - parseFloat(parentStyle.borderRightWidth) - parseFloat(parentStyle.paddingRight));
+      const viewLeft = root instanceof Window ? 0 : root.getBoundingClientRect().left + root.clientLeft;
+      const viewRight = root instanceof Window ? document.documentElement.clientWidth : viewLeft + root.clientWidth;
+      const left = box.left + parseFloat(parentStyle.borderLeftWidth) + parseFloat(parentStyle.paddingLeft) - viewLeft;
+      const right = viewRight - (box.right - parseFloat(parentStyle.borderRightWidth) - parseFloat(parentStyle.paddingRight));
       setEdges(prev => (prev && Math.abs(prev.left - left) < 0.5 && Math.abs(prev.right - right) < 0.5 ? prev : { left, right }));
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
@@ -74,14 +90,18 @@ export const useStickyBar = <T extends HTMLElement>() => {
     };
   }, [node]);
 
+  const padTop = Math.max(base.current.top, 8);
+  const padBottom = Math.max(base.current.bottom, 8);
   const style: CSSProperties | undefined = edges
     ? {
         marginLeft: -edges.left,
         marginRight: -edges.right,
-        paddingLeft: Math.max(basePadding.current.x, 12),
-        paddingRight: Math.max(basePadding.current.x, 12),
-        paddingTop: Math.max(basePadding.current.y, 8),
-        paddingBottom: Math.max(basePadding.current.y, 8),
+        paddingLeft: Math.max(base.current.x, 12),
+        paddingRight: Math.max(base.current.x, 12),
+        paddingTop: padTop,
+        paddingBottom: padBottom,
+        // El relleno que gana se descuenta del margen: el contenido de abajo no se mueve.
+        marginBottom: base.current.marginBottom - (padTop - base.current.top) - (padBottom - base.current.bottom),
         borderRadius: 0,
         backgroundColor: "#ffffff",
         boxShadow: "0 1px 0 0 rgb(226 232 240), 0 6px 12px -8px rgb(15 23 42 / 0.18)",
