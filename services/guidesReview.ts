@@ -564,6 +564,58 @@ export const readCatalog = (mproducto: DbfTable): Map<string, IciProduct> => {
   return catalog;
 };
 
+/**
+ * Nombre de cada concepto de movimiento (`MTIPOCONP`: `TIPCCTCO` → `TIPCCTDSC`, como lo lee el
+ * Toolkit de escritorio), para decir en palabras el concepto de cada guía (2026-12-01, pedido del
+ * usuario: «necesito saber en texto cuál es ese concepto y no solo el número»).
+ */
+export const readConcepts = (mtipoconp: DbfTable): Map<string, string> => {
+  const concepts = new Map<string, string>();
+  if (!dbfField(mtipoconp, "TIPCCTCO") || !dbfField(mtipoconp, "TIPCCTDSC")) return concepts;
+  for (const r of dbfRecords(mtipoconp, ["TIPCCTCO", "TIPCCTDSC"] as const)) {
+    const code = text(r.TIPCCTCO);
+    const name = text(r.TIPCCTDSC);
+    if (code && name) concepts.set(code, name);
+  }
+  return concepts;
+};
+
+/**
+ * Los conceptos que se conocen sin MTIPOCONP (docs/ICI_SISMED.md §3.2), para cuando se suben los
+ * archivos sin él. Con MTIPOCONP manda el nombre del SISMED.
+ */
+const KNOWN_CONCEPTS: Record<string, string> = {
+  "04": "DISTRIBUCION",
+  "05": "RIESGO DE VENCIMIENTO",
+  "06": "DETERIORO",
+  "07": "DEVOLUCION POR SOBRESTOCK",
+  "21": "AJUSTE DE INVENTARIO",
+  "22": "DEVOLUCION POR PACIENTE",
+  "33": "CONSUMO INSTITUCIONAL",
+  "35": "DEVOLUCION DE VENCIDO",
+  "36": "R.S. CANCELADO O VENCIDO",
+};
+
+/** «04 - DISTRIBUCION»: el código del concepto con su nombre (o solo el código, si no se conoce). */
+export const conceptLabel = (code: string, concepts?: Map<string, string>) => {
+  const name = concepts?.get(code) || KNOWN_CONCEPTS[code];
+  return code && name ? `${code} - ${name}` : code;
+};
+
+/**
+ * Nombre de una farmacia (`06524F01`, `06502F03`) para el Excel y el ICI en PDF (2026-12-01: salía
+ * vacío). `nameOf` busca un código en el registro de Establecimientos y en el MALMACEN de los dos
+ * SISMED. Si la farmacia no figura, el nombre de su establecimiento; desde la F02, con su código
+ * («P.S. Barranca - F02»).
+ */
+export const pharmacyLabel = (code: string, nameOf: (code: string) => string | undefined) => {
+  const own = nameOf(code);
+  if (own) return own;
+  const base = nameOf(code.slice(0, 5)) || "";
+  if (!base || code.length <= 5 || /F01$/i.test(code)) return base;
+  return `${base} - ${code.slice(5).toUpperCase()}`;
+};
+
 /** Nombre y tipo de cada almacén o establecimiento del catálogo del SISMED. */
 export const readPlaces = (malmacen: DbfTable): Map<string, Place> => {
   const places = new Map<string, Place>();

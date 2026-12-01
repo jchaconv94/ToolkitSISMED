@@ -66,8 +66,8 @@ describe("Excel de Revisión de guías", () => {
 
   it("las guías del almacén con su referencia y su valor, como el reporte del Toolkit", () => {
     const lines = [{ ...line("06516", "0001552", "19421", "L1", 20), reference: "SISMED", total: 12.5 }];
-    const guides = buildGuidesReviewWorkbook({ ...input, lines }).getWorksheet("Guías del almacén")!;
-    expect(values(guides, 5).slice(6)).toEqual(["L1", 20, 12.5, "SISMED", "04", "Completo"]);
+    const guides = buildGuidesReviewWorkbook({ ...input, lines, conceptName: (code) => `${code} - DISTRIBUCION` }).getWorksheet("Guías del almacén")!;
+    expect(values(guides, 5).slice(6)).toEqual(["L1", 20, 12.5, "SISMED", "04 - DISTRIBUCION", "Completo"]);
   });
 
   it("con `only`, solo ese establecimiento y sus guías", () => {

@@ -44,6 +44,8 @@ export interface GuidesReviewExportInput {
   stock?: (site: ReviewSite) => StockLot[] | null;
   /** Nombre de una farmacia o puesto por su código (`06502F02`), si está en el registro. */
   pharmacyName?: (code: string) => string;
+  /** «04 - DISTRIBUCION»: el concepto de una guía en palabras (`conceptLabel`). Sin esto, solo el código. */
+  conceptName?: (code: string) => string;
 }
 
 const dateOf = (iso: string) => {
@@ -183,7 +185,7 @@ export const buildGuidesReviewWorkbook = (input: GuidesReviewExportInput): Excel
     { header: "Cantidad", width: 10, quantity: true, center: true },
     { header: "Valor (S/)", width: 12, numFmt: "#,##0.00", center: true },
     { header: "Referencia", width: 30 },
-    { header: "Concepto", width: 9, center: true },
+    { header: "Concepto", width: 28 },
     { header: "Estado en el ICI", width: 16, center: true },
   ], lines.map((l) => {
     const { site, name } = names.get(l.destination)!;
@@ -199,7 +201,7 @@ export const buildGuidesReviewWorkbook = (input: GuidesReviewExportInput): Excel
       l.quantity,
       l.total ?? "",
       l.reference ?? "",
-      l.concept,
+      input.conceptName ? input.conceptName(l.concept) : l.concept,
       site.iciCode && state ? GUIDE_STATE_LABEL[state] : "Sin ICI del mes",
     ];
   }));
