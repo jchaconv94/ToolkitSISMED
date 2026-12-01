@@ -1,5 +1,5 @@
 import React from "react";
-import type { ImeResult } from "../services/imeCalc";
+import { periodLabel, type ImeResult } from "../services/imeCalc";
 import { formatSoles } from "../services/numberFormat";
 
 /**
@@ -24,18 +24,20 @@ const Block: React.FC<{ title: string; children: React.ReactNode }> = ({ title, 
   </section>
 );
 
-export const ImeSummary: React.FC<{ result: ImeResult; compact?: boolean }> = ({ result: r }) => {
-  const deuda = r.deuda.saldo;
+export const ImeSummary: React.FC<{ result: ImeResult }> = ({ result: r }) => {
+  const d = r.deuda;
   return (
     <div className="text-sm">
-      <Block title="Venta del mes">
-        {r.deuda.ventaSismed !== null && <Line label="Venta según el SISMED" value={r.deuda.ventaSismed} />}
-        <Line label="Depositado (T6)" value={r.venta} />
-        {r.regularizado > 0 && <p className="pl-4 text-[11.5px] text-slate-500">incluye {formatSoles(r.regularizado)} de meses anteriores</p>}
-        {r.deuda.anterior !== 0 && <Line label="Deuda del mes anterior" value={r.deuda.anterior} />}
-        <div className={`mt-2 flex items-center justify-between rounded-xl px-3 py-2 ${deuda > 0.004 ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>
-          <span className="text-[12px] font-bold">{deuda > 0.004 ? "Falta depositar" : deuda < -0.004 ? "Depositado de más" : "Todo depositado"}</span>
-          <span className="text-[14px] font-black tabular-nums">{formatSoles(Math.abs(deuda))}</span>
+      <Block title="Venta y depósitos">
+        {d.anteriores.map((debt) => (
+          <Line key={debt.period} label={`Deuda de ${periodLabel(debt.period)}`} value={debt.amount} />
+        ))}
+        {d.ventaSismed !== null && <Line label="Venta del mes (SISMED)" value={d.ventaSismed} />}
+        <Line strong label="Por depositar" value={d.porDepositar} />
+        <Line sign="−" label="Depositado (T6)" value={d.depositado} />
+        <div className={`mt-2 flex items-center justify-between rounded-xl px-3 py-2 ${d.saldo > 0.004 ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>
+          <span className="text-[12px] font-bold">{d.saldo > 0.004 ? "Falta depositar" : d.deMas > 0 ? "Depositado de más" : "Todo depositado"}</span>
+          <span className="text-[14px] font-black tabular-nums">{formatSoles(d.saldo > 0.004 ? d.saldo : d.deMas)}</span>
         </div>
       </Block>
       <Block title="Saldo para compra de medicamentos (90 %)">

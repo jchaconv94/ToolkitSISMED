@@ -73,15 +73,49 @@ Las fechas vienen de muchas formas: número de serie de Excel, «05/10/2026», �
 | De dónde salen los datos del SISMED (2026-12-01) | **La web lee la carpeta `DATOS` del SISMED del establecimiento**, como Revisión de guías (Chrome y Edge; en otro navegador se suben los archivos): venta y consumos valorizados (TFORMDET), recetas por componente (TFORMATO) y guías de ingreso del mes (TMOVIM). A mano solo los T6, las boletas y los gastos. |
 | Historial del libro (2026-12-01) | **Se importa todo**, tal cual y de solo lectura (IME, T6 y guías), para consultarlo e imprimirlo; los saldos del último mes del libro son el punto de partida. La importación **se puede repetir**: solo agrega o actualiza meses. |
 | Desde cuándo (2026-12-01) | La web empieza con **enero 2027** (se registra en febrero): en diciembre los responsables aún no sabrán usarla. **Noviembre y diciembre 2026 se terminan en el libro** y se importan después. |
+| Un IME por establecimiento (2026-12-01) | **Uno solo**, con todas sus farmacias y puestos comunales sumados: los puestos no venden, su venta pasa a la farmacia principal. |
+| Boletas (2026-12-01) | Las escribe el responsable; si se pueden sacar del SISMED, mejor (pendiente comprobar con un `TVENTA.DBF` real si el número de boleta queda guardado). La web **revisa que la numeración siga** a la del mes anterior (si salta, que lo sustente: talonario perdido, boleta perdida…) y que **las boletas usadas menos las anuladas o de exoneración den las ventas por demanda del SISMED**. |
+| Depósitos (2026-12-01) | Un mismo T6 suele pagar varias deudas juntas y no se sabe cuánto es de cada mes (solo el hospital separa sus T6 por mes). Por eso **no se pregunta**: lo depositado paga **primero la deuda más antigua** y lo que sobra, la venta del mes (propuesto; a confirmar con el prototipo). Para el hospital da lo mismo. |
+| Deudas de meses anteriores (2026-12-01) | Se ven **mes por mes** en el IME y en la pantalla del responsable («Lo que debe depositar»), y la UNGET ve cuánto debe cada establecimiento y desde hace cuántos meses. |
+| Que sea fácil (2026-12-01, con mucho énfasis) | **«Tiene que ser 100 % amigable»**: el personal no sabe manejar computadora. El primer prototipo (un formulario con todo a la vista) se rechazó por complicado. Ahora es un **asistente de 5 pasos**, una pregunta por pantalla, con lo del SISMED ya escrito y **validaciones para cada caso real**. |
 
 ---
 
 ## 3. Cálculo en la web (`services/imeCalc.ts`)
 
 - `imeMonth(saldosDelMesAnterior, datos)` arma todas las cifras del Anexo 06 de un mes: venta (lo depositado), lo regularizado, los bloques del 90 % y del 10 %, el saldo total, los reembolsos SIS e intervención, la deuda y los saldos con que cierra.
-- **Deuda** = deuda anterior + venta valorizada del SISMED − lo depositado (negativa si se depositó de más). Sin venta del SISMED (meses importados) queda como venía.
+- **Deuda, mes por mes** (`applyDeposits`): a lo que se debía de cada mes anterior se suma la venta del mes; lo depositado paga primero lo más antiguo. Queda la lista de lo pendiente por mes (`deudas` de los saldos) y lo depositado de más aparte. Sin venta del SISMED (meses importados) lo depositado solo paga deudas anteriores. Un mes importado del libro trae su deuda como una sola cifra de ese mes.
 - `imeChain` recorre los meses de un establecimiento: un mes importado trae sus saldos guardados; uno de la web los calcula **desde el mes anterior en el momento**, así que corregir un mes corrige los siguientes. **Si falta el mes anterior no se calcula** y se avisa (`missingPrevious`).
 - Todo se redondea a céntimos en cada paso.
+
+### 3.1 Validaciones (cada caso real que contó el usuario el 2026-12-01)
+
+Dos niveles: **error** (hay que corregirlo para seguir) y **explicar** (puede pasar de verdad; el responsable toca un motivo frecuente o escribe otro, y la explicación va con el IME para la UNGET).
+
+| Caso | Nivel | Función |
+|---|---|---|
+| Vendió y no depositó; vendió 10 y depositó 9; solo depositó la deuda del mes pasado; tres meses sin depositar | La deuda queda mes por mes y se pide el motivo de lo que queda sin depositar | `applyDeposits`, `checkPendingDebt` |
+| Un T6 paga varios meses | Sin preguntar: paga lo más antiguo primero | `applyDeposits` |
+| Depositó más de lo que debía | Explicar (revisar importes) | `checkDeposits` |
+| T6 sin número, con letras, repetido en el mes o ya usado en otro IME; sin fecha, con fecha futura; sin importe | Error | `checkDeposits` |
+| T6 con fecha antes del mes o más de 10 días después de cerrarlo | Explicar | `checkDeposits` |
+| Boletas: «al» menor que «del», rangos que se pisan, más anuladas que usadas, faltan con ventas | Error | `checkBoletas` |
+| La numeración no sigue a la del mes pasado (salto) o cambió de serie | Explicar | `checkBoletas` |
+| Empieza en una boleta ya usada el mes pasado | Error | `checkBoletas` |
+| Boletas usadas − anuladas ≠ ventas del SISMED | Explicar | `checkBoletas` |
+| Sin ventas | No se piden boletas; si no debe nada, tampoco depósito | asistente |
+| Gastos del 10 %: incompletos, fuera del mes o más que el saldo | Error / explicar / error | `checkExpenses` |
+| Falta el IME del mes anterior | No se calcula | `imeChain` |
+
+### 3.2 El asistente (prototipo del 2026-12-01)
+
+1. **Ventas:** lo que dice el SISMED, en frases («Vendió S/ 845,20 · 15 ventas con boleta», recetas SIS e intervención, guías SISMED). No se escribe nada; si algo no cuadra, se corrige en el SISMED y «Volver a leer».
+2. **Boletas** (solo con ventas): la serie y la primera boleta ya vienen del mes anterior; se escribe la última y cuántas se anularon (botones − y +). Debajo, «Usó 15 boletas = 15 ventas. El SISMED tiene 15 ✓».
+3. **Depósitos:** «Lo que tenía que depositar» (deudas por mes + venta del mes = total), «¿Depositó en el banco?» con dos botones grandes, los T6 y «Así queda» (qué pagó cada sol y qué falta).
+4. **Gastos del 10 %:** «¿Compró algo con el 10 %?» con el saldo disponible.
+5. **Enviar:** el resumen en frases, las explicaciones que verá la UNGET y las cifras del Anexo 06; «Enviar a la UNGET».
+
+El pie lleva «Atrás» y «Siguiente»; «Siguiente» no avanza mientras haya algo en rojo o en amarillo sin explicar, y dice por qué. La UNGET ve por mes quién falta, quién debe y desde hace cuántos meses, abre cada IME con sus explicaciones y lo **aprueba** u **observa** (vuelve al responsable con un comentario).
 
 ## 4. Importación del libro (`services/imeBook.ts`)
 
@@ -100,6 +134,6 @@ Las fechas vienen de muchas formas: número de serie de Excel, «05/10/2026», �
 
 ### Por confirmar con el prototipo
 
-- Establecimientos con varias farmacias o puestos comunales: ¿un solo IME con todo sumado (como el código de 5 cifras del libro)?
-- Boletas (serie, del, al, anuladas): ¿se pueden sacar de TVENTA (el Toolkit de escritorio ya lee el comprobante, `VTANUMEDOC`) o se escriben?
-- Cuando la UNGET revisa un IME, ¿queda cerrado para el responsable?
+- Que lo depositado pague primero la deuda más antigua.
+- Aprobar u observar: un IME aprobado queda cerrado para el responsable; uno observado vuelve a él con el comentario.
+- Un `TVENTA.DBF` real de un establecimiento para ver si el número de boleta queda guardado y sacar las boletas solas.
