@@ -72,7 +72,17 @@ export const useFloatingTableHead = (deps: React.DependencyList) => {
       const width = scroller ? scroller.clientWidth : document.documentElement.clientWidth;
       const head = thead.getBoundingClientRect();
       const body = table.getBoundingClientRect();
-      if (head.top >= area.top || body.bottom < area.top + head.height * 2) {
+      // Una barra pegada arriba del área (con `data-sticky-top`, como las pestañas de
+      // Disponibilidad) queda encima: el encabezado va debajo de ella, no la tapa.
+      let offset = 0;
+      if (scroller) {
+        scroller.querySelectorAll<HTMLElement>("[data-sticky-top]").forEach((bar) => {
+          if (bar.offsetParent === null) return;
+          const r = bar.getBoundingClientRect();
+          if (r.top <= area.top + 16 && r.bottom > area.top) offset = Math.max(offset, r.bottom - area.top);
+        });
+      }
+      if (head.top >= area.top + offset || body.bottom < area.top + offset + head.height * 2) {
         setFloating((prev) => (prev ? null : prev));
         return;
       }
@@ -92,7 +102,7 @@ export const useFloatingTableHead = (deps: React.DependencyList) => {
         }
         node = node.parentElement;
       }
-      const next: FloatingHeadState = { top: area.top, left: area.left, width, height: head.height, cols, clip };
+      const next: FloatingHeadState = { top: area.top + offset, left: area.left, width, height: head.height, cols, clip };
       setFloating((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     };
     update();

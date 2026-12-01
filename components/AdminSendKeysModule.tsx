@@ -376,8 +376,9 @@ const EstablishmentsPanel: React.FC<{
             </div>
           </div>
         )}
-        <div ref={searchBar.ref} style={searchBar.style} className={`${stickyBarClass} flex items-center gap-2 border-b border-slate-100 bg-white p-3 md:static md:px-4`}>
-          <TableSearch value={search} onChange={setSearch} placeholder="Buscar establecimiento, código o PC" />
+        <div ref={searchBar.ref} style={searchBar.style} className={`${stickyBarClass} flex items-center gap-2 border-b border-slate-100 bg-white p-3 md:static md:flex-wrap md:px-4`}>
+          {/* Con poco ancho (tableta) los filtros bajan a otra línea: el buscador se encogía a cero. */}
+          <TableSearch value={search} onChange={setSearch} placeholder="Buscar establecimiento, código o PC" className="md:min-w-[16rem]" />
           {/* Celular: un botón abre los filtros abajo. */}
           <MobileFilterButton onClick={() => setFiltersOpen(true)} active={filter !== "all" || sismedFilter !== "all" || ungetFilter !== "all"} />
           <div className="ml-auto hidden gap-2 md:flex">

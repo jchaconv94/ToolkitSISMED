@@ -152,7 +152,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
         <text x={x + width / 2} y={y - 20} fill="#1F2937" textAnchor="middle" dy={0} fontSize={12} fontWeight="800">
           {value}
         </text>
-        <text x={x + width / 2} y={y - 8} fill="#6B7280" textAnchor="middle" dy={0} fontSize={9} fontWeight="600">
+        <text x={x + width / 2} y={y - 8} fill="#6B7280" textAnchor="middle" dy={0} fontSize={10} fontWeight="600">
           {percentage}%
         </text>
       </g>
@@ -402,21 +402,21 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
 
             {/* 2. CENTER: Availability Indicator Card */}
             <div className={`rounded-2xl p-6 2xl:p-8 border flex flex-col items-center justify-center text-center shadow-sm relative h-full min-h-[280px] 2xl:min-h-[380px] ${indicatorStyle.container}`}>
-                <h4 className="text-[9px] 2xl:text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1 2xl:mb-2">
+                <h4 className="text-[10px] 2xl:text-[11px] font-bold text-gray-500 uppercase tracking-widest mb-1 2xl:mb-2">
                     {scopeFilter === 'DME' ? '% DISPONIBILIDAD ESENCIALES (DME)' : '% DISPONIBILIDAD DE ÍTEMS'}
                 </h4>
                 <div className={`text-5xl 2xl:text-7xl font-black mb-3 2xl:mb-4 ${indicatorStyle.text} tracking-tighter`}>
                     {availabilityScore.toFixed(1)}%
                 </div>
-                <div className={`px-3 py-1 2xl:px-4 2xl:py-1.5 rounded-full text-[9px] 2xl:text-[10px] font-bold uppercase tracking-wide mb-3 2xl:mb-4 ${indicatorStyle.badge}`}>
+                <div className={`px-3 py-1 2xl:px-4 2xl:py-1.5 rounded-full text-[10px] 2xl:text-[11px] font-bold uppercase tracking-wide mb-3 2xl:mb-4 ${indicatorStyle.badge}`}>
                     {availabilityStatus}
                 </div>
-                <p className="text-[9px] 2xl:text-[10px] text-gray-500 max-w-[200px] leading-relaxed mb-4 2xl:mb-6">
+                <p className="text-[10px] 2xl:text-[11px] text-gray-500 max-w-[200px] leading-relaxed mb-4 2xl:mb-6">
                     {scopeFilter === 'DME' 
                         ? 'Medicamentos esenciales con stock disponible (NormoStock + SobreStock).' 
                         : 'Medicamentos e insumos seleccionados con stock disponible en el establecimiento.'}
                 </p>
-                <div className="absolute bottom-4 2xl:bottom-6 w-full px-6 2xl:px-8 flex justify-between text-[8px] 2xl:text-[9px] font-bold uppercase text-gray-400/80">
+                <div className="absolute bottom-4 2xl:bottom-6 w-full px-6 2xl:px-8 flex justify-between text-[10px] 2xl:text-[11px] font-bold uppercase text-gray-400/80">
                       <span>Meta: &gt;90%</span>
                       <span>{availableItemsCount} / {chartTotalItems}</span>
                 </div>

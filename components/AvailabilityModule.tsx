@@ -1052,7 +1052,7 @@ export const AvailabilityModule: React.FC = () => {
       {openCode && <EstablishmentDetail ctx={openIsOut ? { ...ctx, report: outReport, pharmacy: outPharmacyReport, outside: undefined, outsideDetail: true } : ctx} code={openCode} onSwitch={(c) => { setProduct(null); setOpenCode(c); requestAnimationFrame(() => scrollMain(0)); }} />}
       {/* Los reportes siguen montados (ocultos) mientras el detalle está abierto: así conservan página, filtros y búsqueda. */}
       <div className={openCode ? "hidden" : undefined}>
-          <nav aria-label="Reportes" className="sticky -top-2.5 z-20 -mx-3 mb-4 border-b border-slate-200 bg-slate-50 px-3 pt-0.5 sm:-top-3 sm:-mx-5 sm:px-5 2xl:-mx-6 2xl:px-6">
+          <nav aria-label="Reportes" data-sticky-top className="sticky -top-2.5 z-20 -mx-3 mb-4 border-b border-slate-200 bg-slate-50 px-3 pt-0.5 sm:-top-3 sm:-mx-5 sm:px-5 2xl:-mx-6 2xl:px-6">
             <div ref={tabsRef} className="hide-scrollbar flex gap-1 overflow-x-auto">
               {TABS.map((t) => (
                 <button

@@ -6277,7 +6277,7 @@ function processSheet(sheet) {
                       </div>
                       <p className="flex flex-wrap gap-x-3 text-[12px] font-semibold text-slate-600">
                         <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />{item.status.online} en línea</span>
-                        <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" />{item.status.delayed} desconectados</span>
+                        <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-400" />{item.status.delayed} {item.status.delayed === 1 ? "desconectado" : "desconectados"}</span>
                         <span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-500" />{item.status.offline} fuera de línea</span>
                       </p>
                     </div>
@@ -6301,7 +6301,7 @@ function processSheet(sheet) {
                             <div className="min-w-0 flex-1">
                               <p className="text-[14px] font-bold leading-snug text-slate-900">{item.name}</p>
                               <p className="mt-0.5 text-[12px] leading-snug text-slate-500">
-                                {[territoryOf(item), item.isConnecting ? "" : `${item.total} establecimientos`].filter(Boolean).join(" · ")}
+                                {[territoryOf(item), item.isConnecting ? "" : `${item.total} ${item.total === 1 ? "establecimiento" : "establecimientos"}`].filter(Boolean).join(" · ")}
                               </p>
                             </div>
                             {actions(item)}
@@ -6332,7 +6332,7 @@ function processSheet(sheet) {
                           {badges(item)}
                           <div className="mt-auto">{statusSummary(item)}</div>
                           <div className="flex items-center justify-between border-t border-slate-100 pt-3 text-xs font-bold text-slate-500">
-                            <span className="whitespace-nowrap">{item.isConnecting ? "Conectando..." : `${item.total} establecimientos`}</span>
+                            <span className="whitespace-nowrap">{item.isConnecting ? "Conectando..." : `${item.total} ${item.total === 1 ? "establecimiento" : "establecimientos"}`}</span>
                             <div className="flex items-center gap-2">
                               {actions(item)}
                               <ChevronRight className="h-4 w-4 text-slate-300 transition-all group-hover:translate-x-1 group-hover:text-teal-500" />
