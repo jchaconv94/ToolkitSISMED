@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from "react";
 import {
   AlertTriangle, ArrowLeft, ArrowRight, Banknote, CheckCircle2, Database, FileText, Landmark, Minus, Pencil, Plus,
-  Receipt, RefreshCw, Send, ShoppingBag, Trash2, Truck, XCircle,
+  Receipt, RefreshCw, Save, ShoppingBag, Trash2, Truck, XCircle,
 } from "lucide-react";
 import {
-  boletasUsadas, checkBoletas, checkDeposits, checkExpenses, checkPendingDebt, imeMonth, issueFact, monthName, periodLabel, ventasPorBoletas,
-  type ImeBoletas, type ImeDeposit, type ImeExpense, type ImeIssue,
+  boletasUsadas, checkBoletas, checkDeposits, checkExpenses, imeMonth, issueFact, monthName, periodLabel, round2, ventasPorBoletas,
+  type ImeBoletas, type ImeDeposit, type ImeExpense, type ImeIssue, type ImePayment, type ImePeriod,
 } from "../services/imeCalc";
 import type { ImeMockMonth } from "../services/imeMock";
 import { formatSoles } from "../services/numberFormat";
@@ -172,8 +172,15 @@ const Stepper: React.FC<{ steps: StepId[]; current: number }> = ({ steps, curren
   </>
 );
 
-export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = ({ month, onBack }) => {
+/**
+ * `embedded`: el IME del mes es la pantalla principal del responsable (sin flecha propia ni
+ * «Salir»). Un IME ya registrado se abre para corregirlo: el responsable si se equivocó y el
+ * informático SISMED de la UNGET cuando recibe el informe (decisión del usuario del 2026-12-01:
+ * lo corrige ahí y queda corregido, no vuelve a la farmacia).
+ */
+export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack?: () => void; embedded?: boolean }> = ({ month, onBack, embedded = false }) => {
   const { sismed, period, lastBoleta } = month;
+  const editing = month.status === "registrado";
   const hadSales = sismed.ventas > 0 || sismed.venta > 0;
   const steps: StepId[] = hadSales ? ["ventas", "boletas", "depositos", "gastos", "revisar"] : ["ventas", "depositos", "gastos", "revisar"];
   const [current, setCurrent] = useState(0);
@@ -186,13 +193,13 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
       : { rangos: [{ serie: lastBoleta?.serie ?? "", del: lastBoleta ? lastBoleta.al + 1 : 0, al: 0 }], anuladas: 0 },
   );
   const [editStart, setEditStart] = useState(!lastBoleta);
-  const [deposited, setDeposited] = useState<boolean | null>(month.depositos.length ? true : null);
+  const [deposited, setDeposited] = useState<boolean | null>(month.depositos.length ? true : editing ? false : null);
   const [depositos, setDepositos] = useState<ImeDeposit[]>(month.depositos);
-  const [spent, setSpent] = useState<boolean | null>(month.gastos.length ? true : null);
+  const [spent, setSpent] = useState<boolean | null>(month.gastos.length ? true : editing ? false : null);
   const [gastos, setGastos] = useState<ImeExpense[]>(month.gastos);
   const [explanations, setExplanations] = useState<Record<string, string>>({});
 
-  useModuleHeaderOverride({ title: `IME de ${periodLabel(period)}`, subtitle: month.site.name, onBack });
+  useModuleHeaderOverride(embedded ? null : { title: `${editing ? "Corregir IME" : "IME"} de ${periodLabel(period)}`, subtitle: month.site.name, onBack });
 
   const usedDeposits = useMemo(() => (deposited ? depositos : []), [deposited, depositos]);
   const usedExpenses = useMemo(() => (spent ? gastos : []), [spent, gastos]);
@@ -206,7 +213,7 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
 
   const boletaIssues = useMemo(() => (hadSales ? checkBoletas(boletas, sismed.ventas, lastBoleta) : []), [hadSales, boletas, sismed.ventas, lastBoleta]);
   const depositIssues = useMemo(
-    () => (deposited === null ? [] : [...checkDeposits(usedDeposits, period, result.deuda.porDepositar, { today: TODAY }), ...checkPendingDebt(result.deuda)]),
+    () => (deposited === null ? [] : checkDeposits(usedDeposits, period, result.deuda, { today: TODAY })),
     [deposited, usedDeposits, period, result.deuda],
   );
   const expenseIssues = useMemo(() => checkExpenses(usedExpenses, period, result.bloque10.disponible), [usedExpenses, period, result.bloque10.disponible]);
@@ -217,6 +224,7 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
     if (s === "boletas" && boletas.rangos.some((r) => !(r.al > 0))) return `Escriba su última boleta de ${mes}.`;
     if (s === "depositos" && !nothingToDeposit && deposited === null) return "Responda si depositó en el banco.";
     if (s === "depositos" && deposited && depositos.length === 0) return "Agregue su T6.";
+    if (s === "depositos" && deposited && depositos.some((d) => d.paga && d.paga.length === 0)) return "Marque qué paga cada T6.";
     if (s === "gastos" && spent === null) return "Responda si compró algo con el 10 %.";
     const issues = issuesOf[s];
     if (issues.some((i) => i.level === "error")) return "Corrija lo que está en rojo.";
@@ -239,9 +247,39 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
 
   const debtLines = result.deuda.anteriores;
 
+  // Qué paga cada T6: la venta del mes (si hubo) y las deudas de meses anteriores. Con una sola
+  // opción no se pregunta; con varias, el responsable marca cuáles y, si son varias, cuánto a cada una.
+  const payOptions: { period: ImePeriod; label: string; owed: number; current: boolean }[] = [
+    ...(hadSales ? [{ period, label: `Venta de ${mes}`, owed: sismed.venta, current: true }] : []),
+    ...debtLines.map((d) => ({ period: d.period, label: `Deuda de ${periodLabel(d.period)}`, owed: d.amount, current: false })),
+  ];
+  const newDeposit = (): ImeDeposit => ({
+    fecha: "", numero: "", importe: 0,
+    ...(hadSales ? {} : { paga: payOptions.length === 1 ? [{ period: payOptions[0].period, amount: 0 }] : [] }),
+  });
+  const selectionOf = (d: ImeDeposit): ImePeriod[] => (d.paga ? d.paga.map((p) => p.period) : [period]);
+  const togglePayment = (index: number, target: ImePeriod) => setDepositos((list) => list.map((d, i) => {
+    if (i !== index) return d;
+    const selected = selectionOf(d);
+    const next = selected.includes(target) ? selected.filter((p) => p !== target) : [...selected, target];
+    if (next.length <= 1) return { ...d, paga: next.map((p) => ({ period: p, amount: d.importe })) };
+    const debts = next.filter((p) => p !== period);
+    const paga: ImePayment[] = debts.map((p) => ({
+      period: p,
+      amount: d.paga?.find((x) => x.period === p && d.paga!.length > 1)?.amount ?? payOptions.find((o) => o.period === p)?.owed ?? 0,
+    }));
+    if (next.includes(period)) paga.unshift({ period, amount: Math.max(0, round2(d.importe - paga.reduce((t, x) => t + x.amount, 0))) });
+    return { ...d, paga };
+  }));
+  const setPayAmount = (index: number, target: ImePeriod, amount: number) =>
+    setDepositos((list) => list.map((d, i) => (i === index ? { ...d, paga: d.paga?.map((p) => (p.period === target ? { ...p, amount } : p)) } : d)));
+  const setImporte = (index: number, importe: number) =>
+    setDepositos((list) => list.map((d, i) => (i !== index ? d : { ...d, importe, paga: d.paga && d.paga.length === 1 ? [{ ...d.paga[0], amount: importe }] : d.paga })));
+
   return (
     <div className="mx-auto max-w-3xl pb-28 md:pb-8">
-      <p className="mb-1 text-[13px] font-bold uppercase tracking-wider text-slate-400">{month.site.name} · {month.site.code}</p>
+      {!embedded && <p className="mb-1 text-[13px] font-bold uppercase tracking-wider text-slate-400">{month.site.name} · {month.site.code}</p>}
+      {editing && <p className="mb-4 flex items-center gap-2 text-[14px] font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" />Este IME ya está registrado. Si hay un error, corríjalo y guarde.</p>}
       <Stepper steps={steps} current={current} />
 
       {step === "ventas" && (
@@ -323,7 +361,7 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
         <>
           <Question
             title={nothingToDeposit ? "No tiene nada que depositar" : `¿Depositó en el banco?`}
-            help={nothingToDeposit ? `En ${mes} no hubo ventas y no debe nada de meses anteriores.` : "Si un mismo T6 paga varios meses, escríbalo una sola vez: el sistema paga primero lo más antiguo."}
+            help={nothingToDeposit ? `En ${mes} no hubo ventas y no debe nada de meses anteriores.` : debtLines.length ? "Escriba cada T6 y marque qué pagó: la venta de este mes, alguna deuda o las dos." : "Escriba cada T6 que depositó."}
           />
           {!nothingToDeposit && (
             <Card className="mb-4">
@@ -351,11 +389,11 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
               value={deposited}
               yes="Sí, tengo mi T6" yesHint="Uno o varios depósitos"
               no="No deposité este mes" noHint={`Queda como deuda ${formatSoles(result.deuda.porDepositar)}`}
-              onChange={(v) => { setDeposited(v); if (v && depositos.length === 0) setDepositos([{ fecha: "", numero: "", importe: 0 }]); }}
+              onChange={(v) => { setDeposited(v); if (v && depositos.length === 0) setDepositos([newDeposit()]); }}
             />
           )}
           {nothingToDeposit && (
-            <Choice value={deposited} yes="Igual hice un depósito" no="No deposité" noHint="Es lo normal sin ventas ni deudas" onChange={(v) => { setDeposited(v); if (v && depositos.length === 0) setDepositos([{ fecha: "", numero: "", importe: 0 }]); }} />
+            <Choice value={deposited} yes="Igual hice un depósito" no="No deposité" noHint="Es lo normal sin ventas ni deudas" onChange={(v) => { setDeposited(v); if (v && depositos.length === 0) setDepositos([newDeposit()]); }} />
           )}
           {deposited && (
             <div className="mt-4 space-y-3">
@@ -370,13 +408,42 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
                     <label><span className="mb-1 block text-[14px] font-bold text-slate-700">Fecha</span><input type="date" value={d.fecha} onChange={(e) => setDeposit(i, { fecha: e.target.value })} className={fieldClass} /></label>
                     <label><span className="mb-1 block text-[14px] font-bold text-slate-700">Importe</span>
                       <span className="relative block"><span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[16px] font-bold text-slate-400">S/</span>
-                        <input inputMode="decimal" placeholder="0,00" value={d.importe ? String(d.importe).replace(".", ",") : ""} onChange={(e) => setDeposit(i, { importe: toNumber(e.target.value) })} className={`${fieldClass} pl-10 text-right font-bold`} />
+                        <input inputMode="decimal" placeholder="0,00" value={d.importe ? String(d.importe).replace(".", ",") : ""} onChange={(e) => setImporte(i, toNumber(e.target.value))} className={`${fieldClass} pl-10 text-right font-bold`} />
                       </span>
                     </label>
                   </div>
+                  {payOptions.length > 1 && (
+                    <div className="mt-4 border-t border-slate-100 pt-4">
+                      <p className="mb-2 text-[15px] font-bold text-slate-800">¿Qué pagó con este T6?</p>
+                      <div className="space-y-2">
+                        {payOptions.map((o) => {
+                          const selected = selectionOf(d).includes(o.period);
+                          const multi = selectionOf(d).length > 1;
+                          const amount = d.paga?.find((p) => p.period === o.period)?.amount ?? 0;
+                          return (
+                            <div key={o.period} className={`flex flex-wrap items-center gap-3 rounded-xl border-2 px-3 py-2 ${selected ? "border-teal-600 bg-teal-50/60" : "border-slate-200"}`}>
+                              <button type="button" role="checkbox" aria-checked={selected} onClick={() => togglePayment(i, o.period)} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left">
+                                <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md border-2 ${selected ? "border-teal-600 bg-teal-600 text-white" : "border-slate-300 bg-white"}`}>{selected && <CheckCircle2 className="h-4 w-4" />}</span>
+                                <span className="min-w-0">
+                                  <span className={`block text-[15px] font-bold ${o.current ? "text-slate-900" : "text-red-700"}`}>{o.label}</span>
+                                  <span className="block text-[13px] text-slate-500">{o.current ? `vendió ${formatSoles(o.owed)}` : `debe ${formatSoles(o.owed)}`}</span>
+                                </span>
+                              </button>
+                              {selected && multi && (
+                                <span className="relative block w-full sm:w-36">
+                                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[14px] font-bold text-slate-400">S/</span>
+                                  <input aria-label={`Cuánto pagó de ${o.label}`} inputMode="decimal" value={amount ? String(amount).replace(".", ",") : ""} onChange={(e) => setPayAmount(i, o.period, toNumber(e.target.value))} className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-right text-[15px] font-bold outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15" />
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </Card>
               ))}
-              <button type="button" onClick={() => setDepositos((l) => [...l, { fecha: "", numero: "", importe: 0 }])} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-dashed border-teal-300 px-4 text-[14px] font-bold text-teal-700">
+              <button type="button" onClick={() => setDepositos((l) => [...l, newDeposit()])} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border-2 border-dashed border-teal-300 px-4 text-[14px] font-bold text-teal-700">
                 <Plus className="h-4 w-4" />Agregar otro T6
               </button>
             </div>
@@ -432,7 +499,7 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
 
       {step === "revisar" && (
         <>
-          <Question title="Revise y envíe su IME" help="Así queda su informe. Si algo no está bien, toque «Atrás» y corríjalo." />
+          <Question title={editing ? "Revise y guarde los cambios" : "Revise y guarde su IME"} help="Así queda el informe. Si algo no está bien, toque «Atrás» y corríjalo." />
           <Card className="mb-4">
             <div className="divide-y divide-slate-100">
               <Fact icon={<Banknote />} title={hadSales ? `Vendió ${formatSoles(sismed.venta)} en ${mes}` : `En ${mes} no hubo ventas`} detail={hadSales ? `${sismed.ventas} ventas con boleta` : undefined} />
@@ -448,7 +515,7 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
           </Card>
           {allExplained.length > 0 && (
             <Card className="mb-4 border-amber-200 bg-amber-50/50">
-              <p className="mb-2 text-[13px] font-black uppercase tracking-wider text-amber-700">Lo que explicó (lo verá la UNGET)</p>
+              <p className="mb-2 text-[13px] font-black uppercase tracking-wider text-amber-700">Lo que explicó</p>
               <ul className="space-y-2">
                 {allExplained.map((i) => (
                   <li key={i.code} className="text-[14px] text-slate-700">{issueFact(i)} <b className="text-slate-900">— {explanations[i.code]}</b></li>
@@ -465,23 +532,25 @@ export const ImeWizard: React.FC<{ month: ImeMockMonth; onBack: () => void }> = 
 
       <ModuleFooterPortal>
         <div className="flex items-center gap-3 border-t border-slate-200 bg-white px-4 py-3 md:px-6">
-          <button
-            type="button"
-            onClick={() => (current === 0 ? onBack() : setCurrent((c) => c - 1))}
-            className="inline-flex h-12 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-[15px] font-bold text-slate-700 hover:bg-slate-50"
-          >
-            <ArrowLeft className="h-4 w-4" />{current === 0 ? "Salir" : "Atrás"}
-          </button>
+          {(current > 0 || !embedded) && (
+            <button
+              type="button"
+              onClick={() => (current === 0 ? onBack?.() : setCurrent((c) => c - 1))}
+              className="inline-flex h-12 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-[15px] font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeft className="h-4 w-4" />{current === 0 ? "Salir" : "Atrás"}
+            </button>
+          )}
           {blocked && <p className="hidden min-w-0 flex-1 text-right text-[14px] font-semibold text-amber-700 sm:block">{blocked}</p>}
           <button
             type="button"
             disabled={Boolean(blocked)}
-            onClick={() => (step === "revisar" ? onBack() : setCurrent((c) => c + 1))}
+            onClick={() => (step === "revisar" ? onBack?.() : setCurrent((c) => c + 1))}
             className={`ml-auto inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl px-6 text-[16px] font-bold sm:flex-none ${
               blocked ? "bg-slate-200 text-slate-400" : "bg-teal-600 text-white hover:bg-teal-700"
             }`}
           >
-            {step === "revisar" ? <><Send className="h-5 w-5" />Enviar a la UNGET</> : <>Siguiente<ArrowRight className="h-5 w-5" /></>}
+            {step === "revisar" ? <><Save className="h-5 w-5" />{editing ? "Guardar cambios" : "Guardar IME"}</> : <>Siguiente<ArrowRight className="h-5 w-5" /></>}
           </button>
         </div>
         {blocked && <p className="bg-amber-50 px-4 pb-2 text-center text-[13px] font-semibold text-amber-800 sm:hidden">{blocked}</p>}

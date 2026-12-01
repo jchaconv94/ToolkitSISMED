@@ -75,16 +75,18 @@ Las fechas vienen de muchas formas: número de serie de Excel, «05/10/2026», �
 | Desde cuándo (2026-12-01) | La web empieza con **enero 2027** (se registra en febrero): en diciembre los responsables aún no sabrán usarla. **Noviembre y diciembre 2026 se terminan en el libro** y se importan después. |
 | Un IME por establecimiento (2026-12-01) | **Uno solo**, con todas sus farmacias y puestos comunales sumados: los puestos no venden, su venta pasa a la farmacia principal. |
 | Boletas (2026-12-01) | Las escribe el responsable; si se pueden sacar del SISMED, mejor (pendiente comprobar con un `TVENTA.DBF` real si el número de boleta queda guardado). La web **revisa que la numeración siga** a la del mes anterior (si salta, que lo sustente: talonario perdido, boleta perdida…) y que **las boletas usadas menos las anuladas o de exoneración den las ventas por demanda del SISMED**. |
-| Depósitos (2026-12-01) | Un mismo T6 suele pagar varias deudas juntas y no se sabe cuánto es de cada mes (solo el hospital separa sus T6 por mes). Por eso **no se pregunta**: lo depositado paga **primero la deuda más antigua** y lo que sobra, la venta del mes (propuesto; a confirmar con el prototipo). Para el hospital da lo mismo. |
+| Depósitos (2026-12-01) | **Cada T6 dice qué paga**: la venta del mes, la deuda de un mes anterior o varias, con su monto (como el «Regularizar depósitos» del libro). **El sistema no decide solo**: una deuda vieja (por ejemplo de personal que ya salió) puede quedarse sin pagar mucho tiempo, así que un T6 no paga necesariamente lo más antiguo. Se probó pagar primero lo más antiguo y el usuario lo rechazó. |
 | Deudas de meses anteriores (2026-12-01) | Se ven **mes por mes** en el IME y en la pantalla del responsable («Lo que debe depositar»), y la UNGET ve cuánto debe cada establecimiento y desde hace cuántos meses. |
-| Que sea fácil (2026-12-01, con mucho énfasis) | **«Tiene que ser 100 % amigable»**: el personal no sabe manejar computadora. El primer prototipo (un formulario con todo a la vista) se rechazó por complicado. Ahora es un **asistente de 5 pasos**, una pregunta por pantalla, con lo del SISMED ya escrito y **validaciones para cada caso real**. |
+| Que sea fácil (2026-12-01, con mucho énfasis) | **«Tiene que ser 100 % amigable»**: el personal no sabe manejar computadora. El primer prototipo (un formulario con todo a la vista) se rechazó por complicado. Ahora es un **asistente de 5 pasos**, una pregunta por pantalla, con lo del SISMED ya escrito y **validaciones para cada caso real**. **No agregar lo que el usuario no pidió** («no hagas cosas que no te digo»; el libro «es bien sencillo»). |
+| Pantalla principal del responsable (2026-12-01) | **Sin bloques grandes arriba** (se rechazó el aviso «Falta registrar», el recuadro de deudas y los indicadores): entra **directo a su IME del mes**; sus IME anteriores van en otra pestaña, «Registrados». Las deudas se ven dentro del paso de depósitos. |
+| Corregir (2026-12-01) | El responsable **puede corregir** su IME si se equivocó. El **informático SISMED de la UNGET** lo corrige cuando le llevan el informe y **queda corregido**: no hay aprobar ni observar, ni vuelve a la farmacia. |
 
 ---
 
 ## 3. Cálculo en la web (`services/imeCalc.ts`)
 
 - `imeMonth(saldosDelMesAnterior, datos)` arma todas las cifras del Anexo 06 de un mes: venta (lo depositado), lo regularizado, los bloques del 90 % y del 10 %, el saldo total, los reembolsos SIS e intervención, la deuda y los saldos con que cierra.
-- **Deuda, mes por mes** (`applyDeposits`): a lo que se debía de cada mes anterior se suma la venta del mes; lo depositado paga primero lo más antiguo. Queda la lista de lo pendiente por mes (`deudas` de los saldos) y lo depositado de más aparte. Sin venta del SISMED (meses importados) lo depositado solo paga deudas anteriores. Un mes importado del libro trae su deuda como una sola cifra de ese mes.
+- **Deuda, mes por mes** (`applyDeposits`): a lo que se debía de cada mes anterior se suma la venta del mes, y cada T6 paga lo que dice (`paga`; sin reparto, la venta del mes). Queda la lista de lo pendiente por mes (`deudas` de los saldos) y lo pagado de más aparte. Sin venta del SISMED (meses importados) lo depositado solo paga deudas anteriores. Un mes importado del libro trae su deuda como una sola cifra de ese mes.
 - `imeChain` recorre los meses de un establecimiento: un mes importado trae sus saldos guardados; uno de la web los calcula **desde el mes anterior en el momento**, así que corregir un mes corrige los siguientes. **Si falta el mes anterior no se calcula** y se avisa (`missingPrevious`).
 - Todo se redondea a céntimos en cada paso.
 
@@ -94,9 +96,9 @@ Dos niveles: **error** (hay que corregirlo para seguir) y **explicar** (puede pa
 
 | Caso | Nivel | Función |
 |---|---|---|
-| Vendió y no depositó; vendió 10 y depositó 9; solo depositó la deuda del mes pasado; tres meses sin depositar | La deuda queda mes por mes y se pide el motivo de lo que queda sin depositar | `applyDeposits`, `checkPendingDebt` |
-| Un T6 paga varios meses | Sin preguntar: paga lo más antiguo primero | `applyDeposits` |
-| Depositó más de lo que debía | Explicar (revisar importes) | `checkDeposits` |
+| Vendió y no depositó; vendió 10 y depositó 9; solo depositó la deuda del mes pasado; tres meses sin depositar | Queda como deuda de su mes, sin pedir nada más | `applyDeposits` |
+| Un T6 paga varios meses | El T6 marca qué paga y cuánto a cada uno; lo repartido tiene que sumar el importe, no se paga más de lo que se debía de un mes ni un mes que no se debía | `checkDeposits` |
+| Para la venta del mes depositó más de lo que vendió | Explicar (revisar importes) | `checkDeposits` |
 | T6 sin número, con letras, repetido en el mes o ya usado en otro IME; sin fecha, con fecha futura; sin importe | Error | `checkDeposits` |
 | T6 con fecha antes del mes o más de 10 días después de cerrarlo | Explicar | `checkDeposits` |
 | Boletas: «al» menor que «del», rangos que se pisan, más anuladas que usadas, faltan con ventas | Error | `checkBoletas` |
@@ -111,11 +113,11 @@ Dos niveles: **error** (hay que corregirlo para seguir) y **explicar** (puede pa
 
 1. **Ventas:** lo que dice el SISMED, en frases («Vendió S/ 845,20 · 15 ventas con boleta», recetas SIS e intervención, guías SISMED). No se escribe nada; si algo no cuadra, se corrige en el SISMED y «Volver a leer».
 2. **Boletas** (solo con ventas): la serie y la primera boleta ya vienen del mes anterior; se escribe la última y cuántas se anularon (botones − y +). Debajo, «Usó 15 boletas = 15 ventas. El SISMED tiene 15 ✓».
-3. **Depósitos:** «Lo que tenía que depositar» (deudas por mes + venta del mes = total), «¿Depositó en el banco?» con dos botones grandes, los T6 y «Así queda» (qué pagó cada sol y qué falta).
+3. **Depósitos:** «Lo que tenía que depositar» (deudas por mes + venta del mes = total), «¿Depositó en el banco?» con dos botones grandes y los T6. Si debe meses anteriores, cada T6 pregunta «¿Qué pagó con este T6?» (venta del mes ya marcada; se marcan las deudas que pagó y, si son varias, cuánto a cada una). Debajo, «Así queda»: qué se pagó y qué sigue debiendo.
 4. **Gastos del 10 %:** «¿Compró algo con el 10 %?» con el saldo disponible.
-5. **Enviar:** el resumen en frases, las explicaciones que verá la UNGET y las cifras del Anexo 06; «Enviar a la UNGET».
+5. **Guardar:** el resumen en frases, las explicaciones y las cifras del Anexo 06; «Guardar IME» (o «Guardar cambios» al corregir).
 
-El pie lleva «Atrás» y «Siguiente»; «Siguiente» no avanza mientras haya algo en rojo o en amarillo sin explicar, y dice por qué. La UNGET ve por mes quién falta, quién debe y desde hace cuántos meses, abre cada IME con sus explicaciones y lo **aprueba** u **observa** (vuelve al responsable con un comentario).
+El pie lleva «Atrás» y «Siguiente»; «Siguiente» no avanza mientras haya algo en rojo o en amarillo sin explicar, y dice por qué. La UNGET ve por mes quién falta, cuánto depositó cada uno, cuánto debe y desde hace cuántos meses, abre cada IME con sus explicaciones y lo **corrige** con el mismo asistente (o lo registra si falta).
 
 ## 4. Importación del libro (`services/imeBook.ts`)
 
@@ -132,8 +134,6 @@ El pie lleva «Atrás» y «Siguiente»; «Siguiente» no avanza mientras haya a
 5. Anexo 06 en PDF, con las tres firmas.
 6. Listo antes de febrero 2027, con tiempo para que los responsables aprendan.
 
-### Por confirmar con el prototipo
+### Pendiente
 
-- Que lo depositado pague primero la deuda más antigua.
-- Aprobar u observar: un IME aprobado queda cerrado para el responsable; uno observado vuelve a él con el comentario.
-- Un `TVENTA.DBF` real de un establecimiento para ver si el número de boleta queda guardado y sacar las boletas solas.
+- Saber si `TVENTA` guarda el número de boleta (serie y número) para sacar las boletas solas. El usuario no puede pasar el archivo: lo revisa el Claude local que tiene el SISMED (se le dio el texto para pedírselo).

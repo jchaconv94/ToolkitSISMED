@@ -11,9 +11,10 @@
  * - El **saldo del 10 %** sube igual con el 10 % y baja con los gastos de bienes y servicios.
  * - Las **guías** (solo las de referencia SISMED) bajan el **reembolso SIS pendiente**:
  *   anterior + consumo SIS valorizado del ICI − guías.
- * - La **deuda** es lo vendido según el SISMED que aún no se depositó, **mes por mes**. Un T6
- *   suele pagar varias deudas juntas, así que no se pregunta de qué mes es: lo depositado paga
- *   primero la deuda más antigua y lo que sobra, la venta del mes (decisión del 2026-12-01).
+ * - La **deuda** es lo vendido según el SISMED que aún no se depositó, **mes por mes**. **Cada T6
+ *   dice qué paga** (la venta del mes o la deuda de un mes anterior, o varias con su monto):
+ *   una deuda vieja puede quedarse sin pagar mucho tiempo, así que el sistema no decide por su
+ *   cuenta (decisión del usuario del 2026-12-01). Un T6 sin reparto paga la venta del mes.
  */
 import { referenceGroup } from "./guidesReview";
 import { formatSoles } from "./numberFormat";
@@ -36,11 +37,19 @@ export interface ImeBalances {
   deudas: ImeDebt[];
 }
 
+/** Lo que paga un T6: la venta de un mes (el del IME o uno anterior que se debía). */
+export interface ImePayment {
+  period: ImePeriod;
+  amount: number;
+}
+
 export interface ImeDeposit {
   /** «2027-01-31», o el texto tal como vino del libro si no es una fecha. */
   fecha: string;
   numero: string;
   importe: number;
+  /** Qué paga. Vacío o sin dar: todo el importe paga la venta del mes del IME. */
+  paga?: ImePayment[];
 }
 
 export interface ImeGuide {
@@ -145,40 +154,52 @@ export const totalDebt = (debts: ImeDebt[]) => sum(debts, (d) => d.amount);
 
 export const ZERO_BALANCES: ImeBalances = { saldo90: 0, saldo10: 0, reembolsoSis: 0, reembolsoInterv: 0, deudas: [] };
 
+/** Lo que paga cada T6, mes por mes; un T6 sin reparto paga la venta del mes del IME. */
+export const depositPayments = (deposito: ImeDeposit, period: ImePeriod): ImePayment[] =>
+  deposito.paga && deposito.paga.length ? deposito.paga : [{ period, amount: deposito.importe }];
+
 /**
- * Aplica lo depositado a lo que había que depositar: primero la deuda más antigua, al final la
- * venta del mes. Así un solo T6 que paga varios meses no obliga a decir de qué mes es cada sol.
+ * Lo que había que depositar (las deudas de meses anteriores y la venta del mes) frente a lo que
+ * cada T6 dice que paga. Lo que nadie pagó sigue como deuda de su mes; lo pagado de más (o a un mes
+ * que no se debía) queda aparte.
  */
 export const applyDeposits = (
   anteriores: ImeDebt[],
   period: ImePeriod,
   ventaSismed: number | null,
-  depositado: number,
+  depositos: ImeDeposit[],
 ): ImeDebtResult => {
   const owed = [...anteriores]
-    .filter((d) => d.amount > CENT)
+    .filter((d) => d.amount > CENT && d.period !== period)
     .sort((a, b) => a.period.localeCompare(b.period))
     .map((d) => ({ ...d, amount: round2(d.amount) }));
   if (ventaSismed !== null && ventaSismed > CENT) owed.push({ period, amount: round2(ventaSismed) });
-  let left = round2(depositado);
+  const paid = new Map<ImePeriod, number>();
+  for (const deposito of depositos) {
+    for (const p of depositPayments(deposito, period)) paid.set(p.period, round2((paid.get(p.period) ?? 0) + (p.amount || 0)));
+  }
   const pagado: ImeDebt[] = [];
   const pendientes: ImeDebt[] = [];
+  let deMas = 0;
   for (const debt of owed) {
-    const pays = round2(Math.min(left, debt.amount));
+    const given = paid.get(debt.period) ?? 0;
+    paid.delete(debt.period);
+    const pays = round2(Math.min(given, debt.amount));
     if (pays > CENT) pagado.push({ period: debt.period, amount: pays });
-    left = round2(left - pays);
     const rest = round2(debt.amount - pays);
     if (rest > CENT) pendientes.push({ period: debt.period, amount: rest });
+    deMas = round2(deMas + Math.max(0, given - debt.amount));
   }
+  for (const extra of paid.values()) deMas = round2(deMas + extra);
   return {
     anteriores: owed.filter((d) => d.period !== period),
     ventaSismed,
     porDepositar: totalDebt(owed),
-    depositado: round2(depositado),
+    depositado: sum(depositos, (d) => d.importe),
     pagado,
     pendientes,
     saldo: totalDebt(pendientes),
-    deMas: left > CENT ? left : 0,
+    deMas: deMas > CENT ? deMas : 0,
   };
 };
 
@@ -207,7 +228,7 @@ export const imeMonth = (prev: ImeBalances, input: ImeInputs, period: ImePeriod 
   const reembolsoSis = refund(prev.reembolsoSis, round2(input.consumoSis), guias);
   const reembolsoInterv = refund(prev.reembolsoInterv, round2(input.consumoInterv), 0);
 
-  const deuda = applyDeposits(prev.deudas, period, input.ventaSismed, venta);
+  const deuda = applyDeposits(prev.deudas, period, input.ventaSismed, input.depositos);
   const regularizado = sum(deuda.pagado.filter((d) => d.period !== period), (d) => d.amount);
 
   return {
@@ -386,7 +407,7 @@ const lastDayOf = (period: ImePeriod) => {
 export const checkDeposits = (
   depositos: ImeDeposit[],
   period: ImePeriod,
-  porDepositar: number,
+  deuda: ImeDebtResult,
   options: { today: string; usedElsewhere?: Map<string, string> },
 ): ImeIssue[] => {
   const issues: ImeIssue[] = [];
@@ -412,29 +433,36 @@ export const checkDeposits = (
       issues.push({ code: `t6-despues-${i}`, level: "explain", message: `${n} es del ${d.fecha.split("-").reverse().join("/")}, mucho después de cerrar ${monthName(period)}. ¿Es de este mes?`, reasons: ["Deposité tarde la venta de este mes", "Pagué una deuda"] });
     }
   });
-  const depositado = sum(depositos, (d) => d.importe);
-  if (depositado - porDepositar > CENT) {
+  // Qué paga cada T6: lo repartido suma el importe, y cada deuda no recibe más de lo que era.
+  const owed = new Map<ImePeriod, number>(deuda.anteriores.map((d) => [d.period, d.amount]));
+  depositos.forEach((d, i) => {
+    if (!d.paga || d.paga.length === 0 || !(d.importe > 0)) return;
+    const n = `T6 ${i + 1}`;
+    const spread = sum(d.paga, (p) => p.amount);
+    if (Math.abs(spread - d.importe) > CENT) {
+      issues.push({ code: `t6-reparto-${i}`, level: "error", message: `${n} es de ${formatSoles(d.importe)}, pero lo que dice que paga suma ${formatSoles(spread)}.` });
+    }
+    d.paga.forEach((p) => {
+      if (p.period !== period && !owed.has(p.period)) issues.push({ code: `t6-sin-deuda-${i}-${p.period}`, level: "error", message: `${n} dice que paga ${periodLabel(p.period)}, pero de ese mes no se debe nada.` });
+    });
+  });
+  const paid = new Map<ImePeriod, number>();
+  depositos.forEach((d) => depositPayments(d, period).forEach((p) => paid.set(p.period, round2((paid.get(p.period) ?? 0) + (p.amount || 0)))));
+  for (const [p, amount] of owed) {
+    const given = paid.get(p) ?? 0;
+    if (given - amount > CENT) issues.push({ code: `t6-paga-de-mas-${p}`, level: "error", message: `La deuda de ${periodLabel(p)} es ${formatSoles(amount)} y los T6 pagan ${formatSoles(given)}.` });
+  }
+  const venta = deuda.ventaSismed ?? 0;
+  const forMonth = paid.get(period) ?? 0;
+  if (forMonth - venta > CENT) {
     issues.push({
       code: "t6-de-mas", level: "explain",
-      message: `Depositó ${formatSoles(depositado)} y solo debía depositar ${formatSoles(porDepositar)}. Revise los importes; si está bien, explique por qué.`,
+      message: `Para la venta de ${monthName(period)} depositó ${formatSoles(forMonth)}, pero el SISMED dice que vendió ${formatSoles(venta)}. Revise los importes; si está bien, explique por qué.`,
       reasons: ["Redondeé el depósito", "Deposité una venta que el SISMED no tiene"],
     });
   }
   return issues;
 };
-
-/**
- * Si al final queda dinero sin depositar (no depositó o depositó menos de lo vendido), se pide el
- * motivo: queda como deuda y la UNGET lo ve con su explicación.
- */
-export const checkPendingDebt = (deuda: ImeDebtResult): ImeIssue[] =>
-  deuda.saldo > CENT
-    ? [{
-        code: "deuda-pendiente", level: "explain",
-        message: `Queda por depositar ${formatSoles(deuda.saldo)}. Explique por qué no se depositó todo.`,
-        reasons: ["Lo depositaré el próximo mes", "Faltó dinero en caja", "El banco estaba cerrado o lejos"],
-      }]
-    : [];
 
 /** Quita la pregunta final de un mensaje («… Explique la diferencia.») para listarlo con su respuesta. */
 export const issueFact = (issue: ImeIssue) => issue.message.replace(/\s*(Explique|Revise)[^.]*\.$/, "").replace(/\s*¿[^?]*\?$/, "");

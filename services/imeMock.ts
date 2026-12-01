@@ -6,7 +6,7 @@
 import type { ImeBalances, ImeBoletas, ImeDebt, ImeExpense, ImeGuide, ImeDeposit, ImeLastBoleta, ImePeriod } from "./imeCalc";
 import type { ImeRecipes } from "./imeBook";
 
-export type ImeStatus = "falta" | "enviado" | "observado" | "aprobado" | "libro";
+export type ImeStatus = "falta" | "registrado" | "libro";
 
 export interface ImeMockSite {
   code: string;
@@ -36,7 +36,6 @@ export interface ImeMockMonth {
   depositos: ImeDeposit[];
   gastos: ImeExpense[];
   explicaciones: { message: string; reason: string }[];
-  observacion?: string;
 }
 
 export const IME_MOCK_SITES: ImeMockSite[] = [
@@ -61,7 +60,7 @@ const guides = (seed: number): ImeGuide[] => [
   { fecha: "2027-01-19", numero: `000${2140 + seed}`, importe: 950 + seed * 61.2, referencia: "SISMED" },
 ];
 
-const STATUS: ImeStatus[] = ["enviado", "aprobado", "enviado", "falta", "enviado", "aprobado", "observado", "falta", "enviado", "enviado", "aprobado", "falta"];
+const STATUS: ImeStatus[] = ["registrado", "registrado", "registrado", "falta", "registrado", "registrado", "registrado", "falta", "registrado", "registrado", "registrado", "falta"];
 const VENTA = [312.4, 128.9, 0, 845.2, 57.4, 1204.6, 96.3, 210, 0, 388.1, 4210.5, 143.7];
 const VENTAS = [6, 3, 0, 15, 2, 21, 2, 4, 0, 7, 88, 3];
 const DEUDAS: ImeDebt[][] = [
@@ -72,7 +71,7 @@ const PAID = [312.4, 160.4, 0, 0, 0, 1204.6, 96.3, 0, 0, 380, 4210.5, 0];
 
 /** Enero 2027: el primer mes en la web; diciembre 2026 viene del libro. */
 export const imeMockMonth = (site: ImeMockSite, i: number): ImeMockMonth => {
-  const status = STATUS[i] ?? "enviado";
+  const status = STATUS[i] ?? "registrado";
   const ventas = VENTAS[i] ?? 3;
   const del = 13600 + i * 40;
   return {
@@ -99,12 +98,7 @@ export const imeMockMonth = (site: ImeMockSite, i: number): ImeMockMonth => {
     boletas: status === "falta" ? { rangos: [], anuladas: 0 } : { rangos: [{ serie: String(100 + i), del, al: del + ventas - 1 }], anuladas: 0 },
     depositos: status === "falta" || !PAID[i] ? [] : [{ fecha: "2027-01-31", numero: `27001${String(10450 + i)}`, importe: PAID[i] }],
     gastos: i === 0 ? [{ fecha: "2027-01-20", partida: "2.3.1 5.1 2", detalle: "Papel bond y tóner para la farmacia", documento: "Boleta B001-4521", importe: 86.5 }] : [],
-    explicaciones: i === 9
-      ? [{ message: "Depositó S/ 380,00 de S/ 388,10: falta S/ 8,10.", reason: "Se depositará con el T6 de febrero" }]
-      : i === 6
-        ? [{ message: "Faltan las boletas 13840 a 13841.", reason: "Se perdió una boleta" }]
-        : [],
-    observacion: status === "observado" ? "Adjunte la foto del T6 del 31/01: el número no coincide con el del banco." : undefined,
+    explicaciones: i === 6 ? [{ message: "Faltan las boletas 13840 a 13841.", reason: "Se perdió una boleta" }] : [],
   };
 };
 

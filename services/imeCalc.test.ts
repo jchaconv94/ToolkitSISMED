@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyDeposits, boletasUsadas, checkBoletas, checkDeposits, checkExpenses, checkPendingDebt, countsForIme, imeChain, imeMonth, issueFact,
+  applyDeposits, boletasUsadas, checkBoletas, checkDeposits, checkExpenses, countsForIme, imeChain, imeMonth, issueFact,
   nextPeriod, periodLabel, previousPeriod, ventasPorBoletas,
   type ImeBalances, type ImeDeposit, type ImeInputs,
 } from "./imeCalc";
@@ -48,58 +48,57 @@ describe("IME: un mes como el libro INFOSISMED", () => {
 });
 
 describe("IME: lo que falta depositar (casos reales)", () => {
+  const pays = (importe: number, paga: { period: string; amount: number }[], numero = "1"): ImeDeposit => ({ ...t6(importe, numero), paga });
+
   it("vendió y no depositó: toda la venta queda como deuda", () => {
-    const d = applyDeposits([], "2027-01", 845.2, 0);
+    const d = applyDeposits([], "2027-01", 845.2, []);
     expect(d.pendientes).toEqual([{ period: "2027-01", amount: 845.2 }]);
     expect(d.saldo).toBe(845.2);
   });
 
-  it("vendió 10 y depositó 9: debe 1", () => {
-    const d = applyDeposits([], "2027-01", 10, 9);
+  it("un T6 sin reparto paga la venta del mes: vendió 10 y depositó 9, debe 1", () => {
+    const d = applyDeposits([], "2027-01", 10, [t6(9)]);
     expect(d.pagado).toEqual([{ period: "2027-01", amount: 9 }]);
     expect(d.pendientes).toEqual([{ period: "2027-01", amount: 1 }]);
   });
 
-  it("vendió, pero solo depositó la deuda del mes pasado: la venta del mes queda debiendo", () => {
-    const d = applyDeposits([{ period: "2026-12", amount: 57.4 }], "2027-01", 312.4, 57.4);
+  it("vendió, pero el T6 solo pagó la deuda del mes pasado: la venta del mes queda debiendo", () => {
+    const d = applyDeposits([{ period: "2026-12", amount: 57.4 }], "2027-01", 312.4, [pays(57.4, [{ period: "2026-12", amount: 57.4 }])]);
     expect(d.pagado).toEqual([{ period: "2026-12", amount: 57.4 }]);
     expect(d.pendientes).toEqual([{ period: "2027-01", amount: 312.4 }]);
   });
 
-  it("tres meses sin depositar se ven mes por mes, y un solo T6 los paga del más antiguo al más reciente", () => {
+  it("cada T6 dice qué paga: una deuda vieja puede seguir sin pagarse", () => {
     const deudas = [{ period: "2026-12", amount: 120 }, { period: "2026-10", amount: 57.4 }, { period: "2026-11", amount: 31.5 }];
-    const parcial = applyDeposits(deudas, "2027-01", 200, 150);
-    expect(parcial.anteriores.map((x) => x.period)).toEqual(["2026-10", "2026-11", "2026-12"]);
-    expect(parcial.porDepositar).toBe(408.9);
-    expect(parcial.pagado).toEqual([{ period: "2026-10", amount: 57.4 }, { period: "2026-11", amount: 31.5 }, { period: "2026-12", amount: 61.1 }]);
-    expect(parcial.pendientes).toEqual([{ period: "2026-12", amount: 58.9 }, { period: "2027-01", amount: 200 }]);
-    expect(parcial.saldo).toBe(258.9);
-    const todo = applyDeposits(deudas, "2027-01", 200, 408.9);
-    expect(todo.pendientes).toEqual([]);
-    expect(todo.deMas).toBe(0);
+    const d = applyDeposits(deudas, "2027-01", 200, [
+      pays(151.5, [{ period: "2026-11", amount: 31.5 }, { period: "2026-12", amount: 120 }], "1"),
+      t6(200, "2"),
+    ]);
+    expect(d.anteriores.map((x) => x.period)).toEqual(["2026-10", "2026-11", "2026-12"]);
+    expect(d.porDepositar).toBe(408.9);
+    expect(d.pagado).toEqual([{ period: "2026-11", amount: 31.5 }, { period: "2026-12", amount: 120 }, { period: "2027-01", amount: 200 }]);
+    expect(d.pendientes).toEqual([{ period: "2026-10", amount: 57.4 }]);
+    expect(d.depositado).toBe(351.5);
   });
 
-  it("sin venta paga sus deudas; sin venta ni deuda no hay nada que depositar", () => {
-    expect(applyDeposits([{ period: "2026-12", amount: 20 }], "2027-01", 0, 20)).toMatchObject({ pendientes: [], saldo: 0 });
-    expect(applyDeposits([], "2027-01", 0, 0)).toMatchObject({ porDepositar: 0, pendientes: [], deMas: 0 });
+  it("sin venta, el T6 paga una deuda; sin venta ni deuda no hay nada que depositar", () => {
+    expect(applyDeposits([{ period: "2026-12", amount: 20 }], "2027-01", 0, [pays(20, [{ period: "2026-12", amount: 20 }])])).toMatchObject({ pendientes: [], saldo: 0, deMas: 0 });
+    expect(applyDeposits([], "2027-01", 0, [])).toMatchObject({ porDepositar: 0, pendientes: [], deMas: 0 });
   });
 
-  it("lo depositado de más no paga nada y queda aparte", () => {
-    const d = applyDeposits([], "2027-01", 100, 110);
-    expect(d.pendientes).toEqual([]);
-    expect(d.deMas).toBe(10);
+  it("lo pagado de más, o a un mes que no se debía, queda aparte", () => {
+    expect(applyDeposits([], "2027-01", 100, [t6(110)]).deMas).toBe(10);
+    expect(applyDeposits([], "2027-01", 100, [pays(30, [{ period: "2026-09", amount: 30 }])])).toMatchObject({ deMas: 30, saldo: 100 });
   });
 
   it("en el IME, lo que pagó deudas viejas es lo regularizado y los saldos guardan lo que sigue debiendo", () => {
-    const r = imeMonth({ ...prev, deudas: [{ period: "2026-12", amount: 57.4 }] }, inputs({ ventaSismed: 300, depositos: [t6(320)] }), "2027-01");
+    const r = imeMonth({ ...prev, deudas: [{ period: "2026-12", amount: 57.4 }] }, inputs({
+      ventaSismed: 300,
+      depositos: [pays(320, [{ period: "2026-12", amount: 57.4 }, { period: "2027-01", amount: 262.6 }])],
+    }), "2027-01");
     expect(r.venta).toBe(320);
     expect(r.regularizado).toBe(57.4);
     expect(r.balances.deudas).toEqual([{ period: "2027-01", amount: 37.4 }]);
-  });
-
-  it("sin venta del SISMED (mes del libro) lo depositado solo paga deudas anteriores", () => {
-    const r = imeMonth({ ...prev, deudas: [{ period: "2026-11", amount: 12.5 }] }, inputs(), "2026-12");
-    expect(r.balances.deudas).toEqual([{ period: "2026-11", amount: 12.5 }]);
   });
 });
 
@@ -157,48 +156,52 @@ describe("IME: boletas", () => {
 
 describe("IME: depósitos (T6)", () => {
   const opts = { today: "2027-02-05" };
+  const deuda = (depositos: ImeDeposit[], venta = 345.2, anteriores = [{ period: "2026-12", amount: 57.4 }]) => applyDeposits(anteriores, "2027-01", venta, depositos);
+  const check = (depositos: ImeDeposit[], o: Parameters<typeof checkDeposits>[3] = opts, venta?: number) => checkDeposits(depositos, "2027-01", deuda(depositos, venta), o);
 
   it("completos, del mes y sin pasarse: sin observaciones", () => {
-    expect(checkDeposits([t6(300, "260015482", "2027-01-31"), t6(45.2, "260015483", "2027-02-03")], "2027-01", 345.2, opts)).toEqual([]);
+    expect(check([t6(300, "260015482", "2027-01-31"), t6(45.2, "260015483", "2027-02-03")])).toEqual([]);
   });
 
   it("errores que hay que corregir", () => {
-    const issues = checkDeposits([
+    const issues = check([
       { fecha: "", numero: "", importe: 0 },
       { fecha: "2027-03-01", numero: "26-0015", importe: 10 },
       t6(10, "260015482"), t6(10, "260015482"),
-    ], "2027-01", 1000, opts);
+    ], opts, 1000);
     expect(codes(issues)).toEqual(["t6-numero-0", "t6-importe-0", "t6-fecha-0", "t6-numero-1", "t6-fecha-1", "t6-repetido-3"]);
   });
 
   it("un T6 que ya está en el IME de otro mes es un error", () => {
     const usedElsewhere = new Map([["260015482", "diciembre 2026"]]);
-    expect(checkDeposits([t6(10)], "2027-01", 10, { ...opts, usedElsewhere })).toMatchObject([{ code: "t6-usado-0", message: "El T6 260015482 ya está en el IME de diciembre 2026." }]);
+    expect(check([t6(10)], { ...opts, usedElsewhere })).toMatchObject([{ code: "t6-usado-0", message: "El T6 260015482 ya está en el IME de diciembre 2026." }]);
   });
 
   it("fechas fuera del mes piden explicación", () => {
-    expect(codes(checkDeposits([t6(10, "1111", "2026-12-20")], "2027-01", 10, opts))).toEqual(["t6-antes-0"]);
-    expect(codes(checkDeposits([t6(10, "1111", "2027-02-15")], "2027-01", 10, { today: "2027-03-01" }))).toEqual(["t6-despues-0"]);
-    expect(checkDeposits([t6(10, "1111", "2027-02-10")], "2027-01", 10, { today: "2027-03-01" })).toEqual([]);
+    expect(codes(check([t6(10, "1111", "2026-12-20")]))).toEqual(["t6-antes-0"]);
+    expect(codes(check([t6(10, "1111", "2027-02-15")], { today: "2027-03-01" }))).toEqual(["t6-despues-0"]);
+    expect(check([t6(10, "1111", "2027-02-10")], { today: "2027-03-01" })).toEqual([]);
   });
 
-  it("depositar más de lo que debía pide explicación", () => {
-    expect(checkDeposits([t6(110)], "2027-01", 100, opts)).toMatchObject([{ code: "t6-de-mas", level: "explain" }]);
+  it("depositar para el mes más de lo que se vendió pide explicación", () => {
+    expect(check([t6(110)], opts, 100)).toMatchObject([{ code: "t6-de-mas", level: "explain" }]);
+  });
+
+  it("lo que dice que paga cada T6 tiene que cuadrar", () => {
+    const split = (paga: { period: string; amount: number }[], importe = 100): ImeDeposit => ({ ...t6(importe), paga });
+    expect(codes(check([split([{ period: "2026-12", amount: 57.4 }, { period: "2027-01", amount: 30 }])]))).toEqual(["t6-reparto-0"]);
+    expect(codes(check([split([{ period: "2026-12", amount: 70 }, { period: "2027-01", amount: 30 }])]))).toEqual(["t6-paga-de-mas-2026-12"]);
+    expect(codes(check([split([{ period: "2026-08", amount: 100 }])]))).toEqual(["t6-sin-deuda-0-2026-08"]);
+    expect(check([split([{ period: "2026-12", amount: 57.4 }, { period: "2027-01", amount: 42.6 }])])).toEqual([]);
   });
 });
 
-describe("IME: lo que queda sin depositar", () => {
-  it("si queda debiendo pide el motivo; si no, nada", () => {
-    const [issue] = checkPendingDebt(applyDeposits([], "2027-01", 10, 9));
-    expect(issue).toMatchObject({ code: "deuda-pendiente", level: "explain", message: "Queda por depositar S/ 1,00. Explique por qué no se depositó todo." });
-    expect(issueFact(issue)).toBe("Queda por depositar S/ 1,00.");
-    expect(checkPendingDebt(applyDeposits([], "2027-01", 10, 10))).toEqual([]);
-  });
-
+describe("IME: explicaciones", () => {
   it("el hecho sin la pregunta, para la lista de explicaciones", () => {
     const [issue] = checkBoletas({ rangos: [{ serie: "107", del: 1, al: 3 }], anuladas: 0 }, 2, null);
     expect(issueFact(issue)).toBe("Usó 3 boletas: son 3 ventas, pero el SISMED registra 2.");
-    expect(issueFact(checkDeposits([t6(10, "1111", "2026-12-20")], "2027-01", 10, { today: "2027-02-05" })[0])).toBe("T6 1 es del 20/12/2026, antes de enero.");
+    const [early] = checkDeposits([t6(10, "1111", "2026-12-20")], "2027-01", applyDeposits([], "2027-01", 10, []), { today: "2027-02-05" });
+    expect(issueFact(early)).toBe("T6 1 es del 20/12/2026, antes de enero.");
   });
 });
 
@@ -224,7 +227,7 @@ describe("IME: cadena de meses", () => {
       { period: "2027-02", inputs: inputs({ ventaSismed: 0, consumoSis: 10 }) },
     ]);
     expect(steps.map((s) => s.period)).toEqual(["2026-12", "2027-01", "2027-02"]);
-    expect("balances" in steps[1] && steps[1].balances).toMatchObject({ saldo90: 39275.17, deudas: [{ period: "2027-01", amount: 20 }] });
+    expect("balances" in steps[1] && steps[1].balances).toMatchObject({ saldo90: 39275.17, deudas: [{ period: "2026-12", amount: 20 }] });
     expect("balances" in steps[2] && steps[2].balances).toMatchObject({ saldo90: 39275.17, reembolsoSis: 81152.19 });
   });
 
