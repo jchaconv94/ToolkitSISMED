@@ -96,6 +96,32 @@ export interface IciData {
   codes: Map<string, Set<string>>;
   /** Ingreso + reingreso por mes, código y producto|lote (solo lo distinto de cero). */
   received: Map<string, Map<string, Map<string, number>>>;
+  /**
+   * Lotes con saldo al cierre de cada mes (`STOCK_FIN`), de los últimos `STOCK_MONTHS` meses,
+   * para el Excel de stock (2026-12-01, pedido del usuario). Falta en lo leído antes de ese día
+   * (una copia guardada) o si el TFORMDET no trae `STOCK_FIN`.
+   */
+  stock?: Map<string, StockLot[]>;
+}
+
+/** Un lote con saldo al cierre del mes en una farmacia, tal como lo declara su ICI (TFORMDET). */
+export interface StockLot {
+  /** `CODIGO_PRE`: la farmacia (`06502F02`) o el establecimiento. */
+  pharmacy: string;
+  product: string;
+  lot: string;
+  /** Vencimiento (`FEC_EXP`), `AAAA-MM-DD`, o vacío. */
+  expiry: string;
+  /** Registro sanitario (`MEDREGSAN`). */
+  regSan: string;
+  /** Tipo de suministro (`TIPSUM2` o `TIPSUM`). */
+  supply: string;
+  /** Fuente de financiamiento (`FFINAN`). */
+  funding: string;
+  /** Precio (`PRECIO`). */
+  price: number;
+  /** Saldo final disponible (`STOCK_FIN`). */
+  stock: number;
 }
 
 export interface Place {
@@ -286,6 +312,49 @@ export const detailSummary = (tmovim: DbfTable, tmovimdet: DbfTable) => {
   return summary;
 };
 
+/**
+ * Meses con el saldo de cada lote: el TFORMDET guarda años de ICI y el saldo de todos pesaría
+ * decenas de MB en la copia de este equipo; para el Excel de stock basta el último año.
+ */
+export const STOCK_MONTHS = 12;
+
+/** «AAAA-MM-DD» de un vencimiento: fecha del DBF, o texto «dd/mm/aaaa». */
+const isoDate = (value: unknown) => {
+  const raw = text(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const m = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : raw;
+};
+
+/** Lotes con saldo al cierre de los meses pedidos, con los campos que el TFORMDET traiga. */
+export const readStock = (tformdet: DbfTable, months: Set<string>): Map<string, StockLot[]> => {
+  const stock = new Map<string, StockLot[]>();
+  if (!months.size || !dbfField(tformdet, "STOCK_FIN")) return stock;
+  const has = (name: string) => Boolean(dbfField(tformdet, name));
+  const supply = ["TIPSUM2", "TIPSUM"].find(has);
+  const optional = ["FEC_EXP", "MEDREGSAN", "FFINAN", "PRECIO", ...(supply ? [supply] : [])].filter(has);
+  const names = ["CODIGO_PRE", "ANNOMES", "CODIGO_MED", "MEDLOTE", "STOCK_FIN", ...optional];
+  const keep = (read: (name: string) => string) => months.has(read("ANNOMES")) && Number(read("STOCK_FIN").replace(",", ".")) !== 0;
+  for (const r of dbfRecords(tformdet, names, keep)) {
+    const quantity = num(r.STOCK_FIN);
+    const month = text(r.ANNOMES);
+    if (!quantity || !months.has(month)) continue;
+    if (!stock.has(month)) stock.set(month, []);
+    stock.get(month)!.push({
+      pharmacy: text(r.CODIGO_PRE),
+      product: text(r.CODIGO_MED),
+      lot: text(r.MEDLOTE),
+      expiry: isoDate(r.FEC_EXP),
+      regSan: text(r.MEDREGSAN),
+      supply: supply ? text(r[supply]) : "",
+      funding: text(r.FFINAN),
+      price: num(r.PRECIO),
+      stock: quantity,
+    });
+  }
+  return stock;
+};
+
 /** Ingreso + reingreso de cada establecimiento por mes, producto y lote, del TFORMDET. */
 export const readIci = (tformdet: DbfTable): IciData => {
   const codes = new Map<string, Set<string>>();
@@ -304,7 +373,36 @@ export const readIci = (tformdet: DbfTable): IciData => {
     const key = lineKey(text(r.CODIGO_MED), text(r.MEDLOTE));
     site.get(code)!.set(key, (site.get(code)!.get(key) ?? 0) + q);
   }
-  return { months: [...codes.keys()].sort(byMonthDesc), codes, received };
+  const months = [...codes.keys()].sort(byMonthDesc);
+  return { months, codes, received, stock: readStock(tformdet, new Set(months.slice(0, STOCK_MONTHS))) };
+};
+
+/**
+ * A qué destino del almacén pertenece el saldo de una farmacia. Una farmacia o puesto que el
+ * almacén atiende aparte (`06563F02` con sus propias guías) es de su propia fila; las demás
+ * (la F01 y las farmacias de un hospital) son del establecimiento (`06502` o `06502F01`). Así
+ * el stock de todos no cuenta dos veces el mismo lote.
+ */
+export const stockOwner = (pharmacy: string, destinations: Set<string>): string | null => {
+  if (pharmacy.length > 5 && !/F01$/i.test(pharmacy) && destinations.has(pharmacy)) return pharmacy;
+  const ipress = pharmacy.slice(0, 5);
+  if (destinations.has(ipress)) return ipress;
+  if (destinations.has(`${ipress}F01`)) return `${ipress}F01`;
+  return destinations.has(pharmacy) ? pharmacy : null;
+};
+
+/**
+ * Lotes con saldo de un destino en el mes, con la regla de `stockOwner`; `null` si no tiene ICI
+ * del mes (no se sabe su stock). `destinations`: todos los destinos revisados en el mes.
+ */
+export const siteStock = (lots: StockLot[], site: Pick<ReviewSite, "destination" | "iciCode">, destinations: Set<string>): StockLot[] | null =>
+  site.iciCode ? lots.filter((l) => stockOwner(l.pharmacy, destinations) === site.destination) : null;
+
+/** Saldo de un destino en el mes, por producto: la suma de sus lotes y farmacias. */
+export const stockByProduct = (lots: StockLot[]) => {
+  const totals = new Map<string, number>();
+  for (const l of lots) totals.set(l.product, (totals.get(l.product) ?? 0) + l.stock);
+  return [...totals].map(([product, stock]) => ({ product, stock: Math.round(stock * 1000) / 1000 })).filter((r) => r.stock !== 0);
 };
 
 /** Nombre de cada producto, como lo muestra el ICI: «ACICLOVIR - 200 mg - TABLET». */

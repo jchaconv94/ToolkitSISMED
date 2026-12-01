@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Loader2,
   MoreHorizontal,
+  Package,
   RefreshCw,
   Search,
   Upload,
@@ -21,8 +22,8 @@ import { useAuth } from "../contexts/AuthContext";
 import { api } from "../services/api";
 import { formatNumber } from "../services/numberFormat";
 import { monthFull } from "../services/availabilityExport";
-import { GUIDE_STATE_ORDER, looksLikeWarehouse, reviewGuides, reviewMonths, type GuideLine, type GuideState, type GuideSummary, type ReviewSite } from "../services/guidesReview";
-import { buildGuidesReviewWorkbook, guidesReviewFileName, siteCode, buildGuideReportWorkbook, guideReportFileName } from "../services/guidesReviewExport";
+import { GUIDE_STATE_ORDER, STOCK_MONTHS, looksLikeWarehouse, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type GuideSummary, type ReviewSite } from "../services/guidesReview";
+import { buildGuidesReviewWorkbook, guidesReviewFileName, siteCode, buildGuideReportWorkbook, guideReportFileName, buildStockWorkbook, stockFileName } from "../services/guidesReviewExport";
 import type { IciSource, SourceData, WarehouseSource } from "../services/guidesReviewLoad";
 import { applyNote, loadNotes, loadRecentNotes, noteKey, rememberNote, saveNotes, saveRecentNotes, suggestedNotes, type ReviewNotes } from "../services/guidesReviewNotes";
 import { loadSource } from "../services/guidesReviewClient";
@@ -635,6 +636,46 @@ export const GuidesReviewModule: React.FC = () => {
     }
   };
 
+  /**
+   * Stock de un establecimiento o de todos los de la lista (2026-12-01, pedido del usuario): el
+   * saldo que declaró en su ICI del mes, consolidado por producto y detallado por lote.
+   */
+  const exportStock = async (only?: ReviewItem, list: ReviewItem[] = items) => {
+    if (!month || !iciData) return;
+    const stock = iciData.ici.stock;
+    if (!stock) {
+      toast.error("Para el stock hay que volver a leer el SISMED del ICI (⋯ › Volver a leer el SISMED): lo guardado en este equipo es de antes.");
+      return;
+    }
+    const lots = stock.get(month);
+    if (!lots) {
+      toast.error(stock.size
+        ? `No está el saldo de ${monthLabel.toLowerCase()}: se guarda el de los últimos ${STOCK_MONTHS} meses del TFORMDET.`
+        : "El TFORMDET de este SISMED no trae el saldo final de los lotes (STOCK_FIN).");
+      return;
+    }
+    try {
+      const destinations = new Set(items.map((i) => i.site.destination));
+      const workbook = buildStockWorkbook({
+        warehouseName,
+        warehouseCode,
+        monthLabel,
+        generatedAt: new Date(),
+        sites: (only ? [only] : list).map(({ site, name, microred }) => ({ code: site.destination, name, microred, lots: siteStock(lots, site, destinations) })),
+        productName,
+        pharmacyName: (code) => registry.get(code)?.name || places?.get(code)?.name || "",
+      });
+      const buffer = await workbook.xlsx.writeBuffer();
+      saveAs(
+        new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
+        stockFileName(warehouseCode, month, only ? `${only.site.destination} ${only.name}` : undefined),
+      );
+    } catch (err) {
+      console.error(err);
+      toast.error("No se pudo preparar el Excel.");
+    }
+  };
+
   /* ---------------------------------------------------------------- Pantallas */
 
   const ready = Boolean(warehouse && ici && month);
@@ -653,6 +694,7 @@ export const GuidesReviewModule: React.FC = () => {
         isDesktop={isDesktop}
         canExport={canExport}
         onExport={exportExcel}
+        onExportStock={exportStock}
         onExportGuides={exportGuides}
         canReread={Boolean(warehouse?.folder || ici?.folder)}
         onReread={rereadAll}
@@ -964,6 +1006,8 @@ const ReviewResults: React.FC<{
   isDesktop: boolean;
   canExport: boolean;
   onExport: (only?: ReviewItem, list?: ReviewItem[]) => Promise<void>;
+  /** Excel de stock: el saldo del ICI del mes de uno o de todos los de la lista. */
+  onExportStock: (only?: ReviewItem, list?: ReviewItem[]) => Promise<void>;
   /** Reporte de guías de salida de un establecimiento (detallado por lote o por guía). */
   onExportGuides: (item: ReviewItem, lines: GuideLine[], guides?: GuideSummary[]) => Promise<void>;
   canReread: boolean;
@@ -983,7 +1027,7 @@ const ReviewResults: React.FC<{
   notes: ReviewNotes;
   onNote: (keys: string[], text: string) => void;
   suggestions: string[];
-}> = ({ items, months, month, onMonth, monthLabel, warehouseName, warehouseCode, productName, isDesktop, canExport, onExport, onExportGuides, canReread, onReread, onChangeSources, guideDetailsOutdated, freshness, readingNow, notices, iciLive, lines, notes, onNote, suggestions }) => {
+}> = ({ items, months, month, onMonth, monthLabel, warehouseName, warehouseCode, productName, isDesktop, canExport, onExport, onExportStock, onExportGuides, canReread, onReread, onChangeSources, guideDetailsOutdated, freshness, readingNow, notices, iciLive, lines, notes, onNote, suggestions }) => {
   const [tab, setTab] = useState<"sites" | "lines">("sites");
   const [show, setShow] = useState<Show>("all");
   const [microred, setMicrored] = useState("");
@@ -994,7 +1038,7 @@ const ReviewResults: React.FC<{
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [busy, setBusy] = useState<"export" | "reread" | null>(null);
+  const [busy, setBusy] = useState<"export" | "stock" | "reread" | null>(null);
   const toolbar = useStickyBar<HTMLDivElement>();
 
   useEffect(() => setOpen(null), [month]);
@@ -1088,6 +1132,14 @@ const ReviewResults: React.FC<{
       setBusy(null);
     }
   };
+  const runStock = async () => {
+    setBusy("stock");
+    try {
+      await onExportStock(undefined, sorted);
+    } finally {
+      setBusy(null);
+    }
+  };
   const runReread = async () => {
     setBusy("reread");
     try {
@@ -1169,12 +1221,17 @@ const ReviewResults: React.FC<{
               aria-expanded={isDesktop ? menuOpen : undefined}
               className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             >
-              {busy === "reread" ? <RefreshCw className="h-4 w-4 animate-spin text-teal-600" /> : <MoreHorizontal className="h-5 w-5" />}
+              {busy === "reread" ? <RefreshCw className="h-4 w-4 animate-spin text-teal-600" /> : busy === "stock" ? <Loader2 className="h-4 w-4 animate-spin text-teal-600" /> : <MoreHorizontal className="h-5 w-5" />}
             </button>
             {menuOpen && isDesktop && (
               <>
                 <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
                 <div className="absolute right-0 z-30 mt-1 w-64 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+                  {canExport && (
+                    <button type="button" disabled={busy !== null || !sorted.length} onClick={() => { setMenuOpen(false); void runStock(); }} className={ACTION_CLASS}>
+                      <Package className="h-4 w-4 text-teal-600" /> Excel de stock (los de la lista)
+                    </button>
+                  )}
                   {canReread && (
                     <button type="button" disabled={busy !== null} onClick={() => { setMenuOpen(false); void runReread(); }} className={ACTION_CLASS}>
                       <RefreshCw className="h-4 w-4 text-teal-600" /> Volver a leer el SISMED
@@ -1382,6 +1439,11 @@ const ReviewResults: React.FC<{
               <Download className="h-5 w-5 text-teal-600" /> Descargar Excel
             </button>
           )}
+          {canExport && (
+            <button type="button" disabled={busy !== null || !sorted.length} onClick={() => { setActionsOpen(false); void runStock(); }} className={ACTION_CLASS}>
+              <Package className="h-5 w-5 text-teal-600" /> Excel de stock (los de la lista)
+            </button>
+          )}
           {canReread && (
             <button type="button" disabled={busy !== null} onClick={() => { setActionsOpen(false); void runReread(); }} className={ACTION_CLASS}>
               <RefreshCw className="h-5 w-5 text-teal-600" /> Volver a leer el SISMED
@@ -1407,6 +1469,7 @@ const ReviewResults: React.FC<{
           onNote={onNote}
           suggestions={suggestions}
           onExport={canExport ? (item) => onExport(item) : undefined}
+          onExportStock={canExport ? (item) => onExportStock(item) : undefined}
           onExportGuides={canExport ? onExportGuides : undefined}
           guideDetailsOutdated={guideDetailsOutdated}
           onRereadWarehouse={canReread ? onReread : undefined}
