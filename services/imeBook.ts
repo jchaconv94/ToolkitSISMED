@@ -153,7 +153,8 @@ export const readImeBook = (data: ArrayBuffer | Uint8Array): ImeBook => {
         saldo10: amount(row[11]),
         reembolsoSis: amount(row[23]),
         reembolsoInterv: amount(row[25]),
-        deuda: amount(row[27]),
+        // El libro guarda una sola cifra: lo que quedó sin depositar al cerrar ese mes.
+        deudas: amount(row[27]) > 0 ? [{ period: key.period, amount: amount(row[27]) }] : [],
       },
       regularizacion: text(row[26]),
       noVenta: false,

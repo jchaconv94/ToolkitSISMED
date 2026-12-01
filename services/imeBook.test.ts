@@ -85,17 +85,17 @@ describe("IME: lectura del libro INFOSISMED", () => {
     expect(setiembre.guias).toEqual([{ fecha: "16/09 - 20/09", numero: "varias", importe: 3599.42 }]);
     expect(setiembre.regularizacion).toContain("se regularizó");
     expect(setiembre.emitidas).toEqual({ demanda: 4, sis: 300, interv: 120, exoneraciones: 0, donaciones: 0 });
-    expect(setiembre.balances).toEqual({ saldo90: 39886.81, saldo10: 9003.91, reembolsoSis: 83536.54, reembolsoInterv: 0, deuda: 0 });
+    expect(setiembre.balances).toEqual({ saldo90: 39886.81, saldo10: 9003.91, reembolsoSis: 83536.54, reembolsoInterv: 0, deudas: [] });
 
     expect(octubre.noDeposito).toBe(true);
     expect(octubre.depositos).toEqual([]);
     expect(octubre.balances.saldo90).toBe(39886.81);
-    expect(octubre.balances.deuda).toBe(238.3);
+    expect(octubre.balances.deudas).toEqual([{ period: "2026-10", amount: 238.3 }]);
     expect(octubre.guias.map((g) => g.numero)).toEqual(["0001992", "0001994"]);
     expect(octubre.guias[0].fecha).toBe("2023-08-10");
 
     expect(otro.noVenta).toBe(true);
-    expect(otro.balances.deuda).toBe(31.5);
+    expect(otro.balances.deudas).toEqual([{ period: "2026-09", amount: 31.5 }]);
   });
 
   it("el cálculo de la web reproduce el mes siguiente del libro", () => {

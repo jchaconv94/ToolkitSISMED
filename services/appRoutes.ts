@@ -20,6 +20,7 @@ const RUTAS: Record<AppModule, string> = {
   ANALYSIS_EXCLUSIONS: "/analisis/exclusiones",
   AVAILABILITY: "/disponibilidad",
   GUIDES_REVIEW: "/revision-de-guias",
+  PHARMACY_IME: "/ime",
   SIG_SEARCH: "/consulta-stock",
   REDISTRIBUTION: "/redistribucion",
   IPRESS_STOCK: "/stock-sismed",
