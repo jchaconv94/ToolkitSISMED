@@ -20,7 +20,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { api } from "../services/api";
 import { formatNumber } from "../services/numberFormat";
 import { monthFull } from "../services/availabilityExport";
-import { GUIDE_STATE_ORDER, looksLikeWarehouse, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type IciProduct, type ReviewSite, type StockLot } from "../services/guidesReview";
+import { GUIDE_STATE_ORDER, conceptLabel, looksLikeWarehouse, pharmacyLabel, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type IciProduct, type ReviewSite, type StockLot } from "../services/guidesReview";
 import { buildGuidesReviewWorkbook, guidesReviewFileName, siteCode } from "../services/guidesReviewExport";
 import { buildIciPdf, iciPdfFileName, type IciPdfSection } from "../services/iciPdf";
 import type { IciSource, SourceData, WarehouseSource } from "../services/guidesReviewLoad";
@@ -520,6 +520,17 @@ export const GuidesReviewModule: React.FC = () => {
   // Descripción y unidad de consumo para el ICI en PDF: primero el catálogo del SISMED del ICI.
   const iciCatalog = iciData?.catalog;
   const warehouseCatalog = warehouseData?.catalog;
+  /**
+   * Nombre de una farmacia (`06524F01`): el del registro de Establecimientos, el del MALMACEN de
+   * alguno de los dos SISMED o, si no figura, el de su establecimiento (`pharmacyLabel`).
+   */
+  const iciPlaces = iciData?.places;
+  const pharmacyName = useCallback(
+    (code: string) => pharmacyLabel(code, (c) => registry.get(c)?.name || iciPlaces?.get(c)?.name || places?.get(c)?.name),
+    [registry, iciPlaces, places],
+  );
+  const concepts = warehouseData?.concepts;
+  const conceptName = useCallback((code: string) => conceptLabel(code, concepts), [concepts]);
   const productInfo = useCallback(
     (code: string): IciProduct => iciCatalog?.get(code) || warehouseCatalog?.get(code) || { description: productName(code), unit: "" },
     [iciCatalog, warehouseCatalog, productName],
@@ -678,7 +689,8 @@ export const GuidesReviewModule: React.FC = () => {
         only: only?.site.destination,
         notes,
         stock: stock ? (site) => siteStock(stock, site, destinations) : undefined,
-        pharmacyName: (code) => registry.get(code)?.name || places?.get(code)?.name || "",
+        pharmacyName,
+        conceptName,
       });
       await target.write(xlsxBlob(await workbook.xlsx.writeBuffer()));
       if (withoutStock) toast.warning(`El Excel salió sin las hojas de stock: ${withoutStock}`);
@@ -733,7 +745,7 @@ export const GuidesReviewModule: React.FC = () => {
       const single = byPharmacy.size === 1;
       const sections: IciPdfSection[] = [...byPharmacy].sort(([a], [b]) => a.localeCompare(b)).map(([code, pharmacyLots]) => ({
         code,
-        name: single ? item.name : registry.get(code)?.name || places?.get(code)?.name || `${item.name} ${code.slice(5)}`,
+        name: single ? item.name : pharmacyName(code) || `${item.name} - ${code.slice(5)}`,
         red: info?.red || "",
         microred: item.microred,
         lots: pharmacyLots,
@@ -1052,7 +1064,7 @@ const SourceCard: React.FC<{
                 {files.required.map((name) => <FileChip key={name} name={name} />)}
                 {files.optional.map((name) => <FileChip key={name} name={name} optional />)}
               </div>
-              {files.optional.length > 0 && <p className="mt-1.5 text-[11.5px] text-slate-400">Los de borde punteado son opcionales: {kind === "warehouse" ? "dan los nombres de establecimientos y productos" : "dan los nombres de los productos que el almacén no maneja y las recetas del ICI en PDF"}.</p>}
+              {files.optional.length > 0 && <p className="mt-1.5 text-[11.5px] text-slate-400">Los de borde punteado son opcionales: {kind === "warehouse" ? "dan los nombres de establecimientos, productos y conceptos de las guías" : "dan los nombres de las farmacias y de los productos que el almacén no maneja, y las recetas del ICI en PDF"}.</p>}
             </div>
           ) : slot.status !== "error" && (
             <p className="mt-4 text-[12px] text-slate-500">La carpeta <b className="font-mono">DATOS</b> del SISMED. Se leen {names}.</p>

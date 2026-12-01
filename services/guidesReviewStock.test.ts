@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openDbf } from "./dbfFile";
 import { buildDbf, type DbfFieldSpec } from "./dbfTestUtils";
-import { STOCK_MONTHS, readIci, referenceGroup, similarity, siteStock, stockByProduct, stockOwner, type GuideLine, type ReviewSite, type StockLot } from "./guidesReview";
+import { STOCK_MONTHS, conceptLabel, pharmacyLabel, readConcepts, readIci, referenceGroup, similarity, siteStock, stockByProduct, stockOwner, type GuideLine, type ReviewSite, type StockLot } from "./guidesReview";
 import { buildGuidesReviewWorkbook, type GuidesReviewExportInput } from "./guidesReviewExport";
 import { loadIciStock } from "./guidesReviewLoad";
 
@@ -244,5 +244,32 @@ describe("Revisión de guías: hoja de guías valorizadas", () => {
     expect(values(sheet, 3).slice(0, 3)).toEqual(["SISMED", "06516", "P.S. La Libertad"]);
     expect(values(sheet, 5).slice(-2)).toEqual(["Total SISMED (2 guías)", 310]);
     expect(values(sheet, 6).slice(-2)).toEqual(["Total general (2 guías)", 310]);
+  });
+});
+
+describe("Revisión de guías: nombres de farmacias y conceptos", () => {
+  const names: Record<string, string> = { "06524": "P.S. Barranca", "06502F02": "Farmacia de emergencia", "06502": "Hospital II-E Bellavista" };
+  const nameOf = (code: string) => names[code];
+
+  it("la farmacia con su nombre; si no figura, la de su establecimiento", () => {
+    expect(pharmacyLabel("06502F02", nameOf)).toBe("Farmacia de emergencia");
+    expect(pharmacyLabel("06524F01", nameOf)).toBe("P.S. Barranca");
+    expect(pharmacyLabel("06524F03", nameOf)).toBe("P.S. Barranca - F03");
+    expect(pharmacyLabel("06524", nameOf)).toBe("P.S. Barranca");
+    expect(pharmacyLabel("99999F01", nameOf)).toBe("");
+  });
+
+  it("el concepto de la guía en palabras, de MTIPOCONP o de los que se conocen", () => {
+    const mtipoconp = openDbf(buildDbf([["TIPCCTCO", "C", 2], ["TIPCCTDSC", "C", 40]], [
+      { TIPCCTCO: "04", TIPCCTDSC: "DISTRIBUCION" },
+      { TIPCCTCO: "38", TIPCCTDSC: "DONACION" },
+    ]));
+    const concepts = readConcepts(mtipoconp);
+    expect(conceptLabel("04", concepts)).toBe("04 - DISTRIBUCION");
+    expect(conceptLabel("38", concepts)).toBe("38 - DONACION");
+    // Sin MTIPOCONP: los del SISMED que se conocen, o solo el código.
+    expect(conceptLabel("07")).toBe("07 - DEVOLUCION POR SOBRESTOCK");
+    expect(conceptLabel("99")).toBe("99");
+    expect(readConcepts(openDbf(buildDbf([["CODIGO", "C", 2]], [{ CODIGO: "04" }]))).size).toBe(0);
   });
 });
