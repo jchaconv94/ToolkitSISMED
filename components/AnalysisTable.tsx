@@ -796,11 +796,13 @@ export const AnalysisTable: React.FC<AnalysisTableProps> = React.memo(({
             </div>
 
             {/* Bottom Row: Search & Actions */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 w-full">
+            <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-4 w-full">
                 
-                {/* Search Bar & Primary Actions */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto">
-                    <div className={`${tableSearchBoxClass} w-full lg:w-[36rem]`}>
+                {/* Search Bar & Primary Actions. El buscador cede el espacio hasta 16rem y, si aun así no
+                    entra, los botones bajan a otra línea (antes medía 36rem fijo y, con la barra lateral
+                    abierta, los botones de la derecha salían de la tarjeta; 2026-12-01). */}
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto lg:flex-1">
+                    <div className={`${tableSearchBoxClass} w-full lg:min-w-[16rem] lg:max-w-[36rem]`}>
                         <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-6 text-gray-400" />
                         <input 
                             type="text" 
