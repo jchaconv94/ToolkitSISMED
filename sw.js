@@ -16,8 +16,8 @@
  * borran las copias viejas (se conserva la anterior, por si una pestaña abierta la usa).
  */
 
-const VERSION = "20261201033215-5b68bf828c";
-const PRECACHE = ["apple-touch-icon.png","assets/NotoSans-Bold-D7La9DZe.ttf","assets/NotoSans-Regular-BJuaR_yQ.ttf","assets/availabilityExport.worker-8juQMcf_.js","assets/guidesReview.worker-CGId2U1H.js","assets/html2canvas.esm-QH1iLAAe.js","assets/index-BNfsowms.js","assets/index-G6Xn07yh.css","assets/index.es-Czp4FN60.js","assets/purify.es-C_uT9hQ1.js","assets/tformdetReader.worker-DbGLFKbR.js","favicon.svg","icon-192.png","icon-512.png","icon-maskable-512.png","index.html","manifest.webmanifest"];
+const VERSION = "20261201035859-a1a136f992";
+const PRECACHE = ["apple-touch-icon.png","assets/NotoSans-Bold-D7La9DZe.ttf","assets/NotoSans-Regular-BJuaR_yQ.ttf","assets/availabilityExport.worker-8juQMcf_.js","assets/guidesReview.worker-CGId2U1H.js","assets/html2canvas.esm-QH1iLAAe.js","assets/index-C-UuRo8A.js","assets/index-D7jXCJfR.css","assets/index.es-BvwZeO_n.js","assets/purify.es-C_uT9hQ1.js","assets/tformdetReader.worker-DbGLFKbR.js","favicon.svg","icon-192.png","icon-512.png","icon-maskable-512.png","index.html","manifest.webmanifest"];
 
 const APP_PREFIX = "toolkit-sismed-app-";
 const APP_CACHE = APP_PREFIX + VERSION;
