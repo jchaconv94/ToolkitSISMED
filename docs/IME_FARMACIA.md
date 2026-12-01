@@ -2,47 +2,104 @@
 
 Documento de trabajo. Empezó el 2026-11-11, pedido del usuario: «implementar el IME en la web, para registrar las ventas de farmacia mediante el T6». Reemplaza las hojas **IME** e **IME-CONSULTAR** del libro **INFOSISMED v4.1** (ver `docs/ICI_SISMED.md` §1). **Léelo antes de tocar el IME.**
 
-Los datos del libro (informes guardados, T6, guías) no se copian al repositorio: son de los establecimientos.
+Los datos del libro (informes guardados, T6, guías) no se copian al repositorio: son de los establecimientos. Este documento guarda solo reglas, decisiones y cifras de comprobación.
 
 ---
 
 ## 1. Qué hace hoy el libro INFOSISMED
 
-Analizado el 2026-10-18 sobre el libro que pasó el usuario (el archivo ya no está en el entorno del agente: para construir el formulario y la impresión hay que pedirlo de nuevo).
+Analizado el 2026-10-18 y, con el libro completo que pasó el usuario el 2026-12-01, otra vez celda por celda y macro por macro.
 
-- **Qué es:** «Informe de Movimiento Económico» de la farmacia del establecimiento («Centros y puestos de salud»); la impresión es el **Anexo N° 06**.
-- **Dos pantallas:** IME (registro) e IME-CONSULTAR (consulta, impresión y PDF: A4 vertical, tres firmas: jefe del establecimiento, responsable de farmacia y V°B° de economía).
-- **Secciones del formulario:** cabecera (código, mes, año) · boletas (serie, del, al) · venta · recetas emitidas y dispensadas por componente · saldo del 90 % (compra de medicamentos) y del 10 % (gastos) · reembolsos SIS e intervención sanitaria · fondos que entrega la DISA · **depósitos T6** (fecha, N° de T6, importe; hasta 25) · abastecimiento (guías) · bienes y servicios del 10 % · regularización de depósitos (hasta 6 meses) y deuda (venta no depositada).
-- **Casos:** «No venta» (pone boletas y recetas en 0 y pide el T6 a regularizar), «No depósito» (la venta del mes pasa a deuda), el hospital (06502) sin recetas dispensadas de SIS e intervención.
-- **Cálculos:** «Venta» = suma de los T6; saldo 90 % = anterior + 90 % de la venta; saldo 10 % = anterior + 10 % de la venta; reembolso SIS pendiente = anterior + consumo valorado − abastecimiento.
-- **Base:** hojas ocultas `DATOS_IME` (28 columnas), `DATOS_T6`, `DATOS_ABASTECIMIENTO`, `DATOS BIENES Y SERVICIOS`, `PORCONCEPTO DE SIS-INTERVENSION`; clave texto código + mes + año (`06512MAYO2026`). Guardaba 1 635 informes de 35 establecimientos de la Red Bellavista (mayo 2022 a mayo 2026), 2 289 T6 y 3 749 guías.
+### 1.1 El formato
 
-### Lo que no se debe repetir
+- **Qué es:** «Informe de Movimiento Económico» de la farmacia del establecimiento («SISMED - IME · Centros y puestos de salud»). La hoja que se imprime (IME-CONSULTAR, A4 vertical) lleva el título **«ANEXO N° 06»**; ese título es del propio libro: no se encontró una norma publicada que describa el IME (se buscó el 2026-12-01; la directiva del SISMED 249-MINSA/2018-DIGEMID y el Oficio 2392-2025 de DIGEMID sobre el financiamiento del SIS no lo nombran). **Lo que vale es cómo lo trabaja el usuario.**
+- **Cabecera:** red, microred, nombre y código del establecimiento, mes y año.
+- **Salidas por venta (boletas de venta):** serie, del, al; «Demanda» (al − del + 1) y «Exonerados / anulados»; boletas externas.
+- **Importe total de ventas en el mes:** venta (= suma de los T6), SIS e intervención sanitaria (= fondos que entrega la DISA).
+- **N° de recetas del mes por componente**, emitidas y dispensadas: por demanda (boletas − anuladas), SIS, intervención sanitaria, exoneraciones y donaciones. SIS e intervención salían de la hoja de control de recetas.
+- **Cálculo del saldo para compra de medicamentos (90 %):** A) saldo anterior · B) 90 % de las ventas · C) 90 % del fondo SIS · D) 90 % del fondo de intervención · E) valorización de exoneraciones (columna L del ICI) · fondo total disponible · ( − ) valor del abastecimiento del mes · saldo.
+- **Cálculo del saldo para gastos (10 %):** lo mismo con el 10 % y ( − ) gastos efectuados en el mes (bienes y servicios).
+- **Saldo total** (90 % + 10 %).
+- **Cálculo de reembolsos** (SIS e intervención): A) reembolso pendiente del mes anterior · B) consumos valorados del mes (formato ICI) · total · ( − ) fondo entregado en el mes · saldo de deuda al final del mes. A su lado, la tabla de fondos que la DISA acredita (fecha, N° de documento, SIS, intervención).
+- **Relación de depósitos al banco** (fecha, N° de T6 o papeleta, importe; hasta 25), **abastecimiento de medicamentos** (fecha, guía de remisión, importe) y **bienes y servicios financiados con el 10 %** (fecha, partida, detalle, documento fuente, importe).
+- **Regularización de depósitos:** hasta 6 meses anteriores con su monto, más «otro motivo»; queda un texto como «Se depositó S/.3178 de OCTUBRE y se regularizó: S/.424.5 de SETIEMBRE».
+- **Casos:** «No hubo venta» (boletas y recetas por demanda en 0; pregunta si hay un T6 que regularizar), «No se depositó» (pide la venta no depositada, que queda como deuda), el hospital 06502 (sin esos dos casos; recetas SIS e intervención escritas a mano).
+- **Impresión:** tres firmas (jefe del establecimiento, responsable de farmacia y V°B° de economía).
 
-- Los saldos del 90 % y del 10 % **solo subían**: nunca se restaban las compras ni los gastos.
+### 1.2 Cómo calcula de verdad (comprobado)
+
+Comprobado el 2026-12-01 con los datos guardados: **1 814 IME de 35 establecimientos de la Red Bellavista, de mayo 2022 a noviembre 2026** (octubre 2026 completo con 34; noviembre con 8, el usuario aún recibe informes), **2 508 líneas de T6 y 4 091 guías**. De los 1 779 meses que tienen el mes anterior, `imeMonth` (`services/imeCalc.ts`) da lo mismo que el libro al céntimo en todos menos 7, que son correcciones a mano en el libro (dos T6 repetidos, cinco guías cambiadas después).
+
+- **Venta = lo depositado:** la suma de los T6 del mes, regularizaciones incluidas. El 90 % y el 10 % se calculan sobre eso.
+- **El saldo del 90 % solo sube:** «( − ) Valor del abastecimiento del mes» está fijo en 0.
+- **Las guías bajan el reembolso SIS pendiente**, no el 90 %: la celda «( − ) Fondo entregado en el mes» del SIS toma el total de las guías. Reembolso SIS = anterior + consumo SIS valorizado del ICI − guías. En la red, de enero a octubre de 2026: **depositado S/ 45 797, consumo SIS S/ 2,41 millones, guías S/ 2,37 millones**; las guías reponen lo que se entregó por SIS.
+- **Nunca se usaron:** consumo valorizado de intervención sanitaria (su reembolso siempre en 0), valorización de exoneraciones, bienes y servicios del 10 % (por eso el 10 % tampoco bajó) y fondos entregados por la DISA.
+- **La deuda** (venta no depositada) se escribía a mano en el caso «No se depositó».
+
+### 1.3 Dónde lo guarda
+
+Hojas ocultas. Cada fila se identifica con un texto: código + MES + año (`06515NOVIEMBRE2026`), y las de detalle con un número de orden al final (`06515NOVIEMBRE20261`). La macro inserta arriba lo último registrado.
+
+| Hoja | Columnas |
+|---|---|
+| `DATOS_IME` (28) | clave · serie, del, al · venta · demanda · exonerados · externas · E-90 %, saldo 90 % · E-10 %, saldo 10 % · recetas emitidas (demanda, SIS, interv., exoneraciones, donaciones) · recetas dispensadas (las mismas) · consumo valorado SIS, reembolso pendiente SIS · consumo valorado interv., reembolso pendiente interv. · texto de la regularización · deuda (texto: «57.40») |
+| `DATOS_T6` | clave + línea · fecha (o «No venta» / «No deposito») · N° de T6 · importe |
+| `DATOS_ABASTECIMIENTO` | clave + línea · fecha · guía · importe |
+| `DATOS BIENES Y SERVICIOS` | clave + línea · fecha · partida · detalle · documento · importe (vacía) |
+| `PORCONCEPTO DE SIS-INTERVENSION` | clave + línea · fecha · documento · SIS · intervención (vacía) |
+| `ESTABLECIMIENTOS` | código · nombre · microred · responsable de farmacia · celular · correo |
+
+Las fechas vienen de muchas formas: número de serie de Excel, «05/10/2026», «05/10/26», con un 7 en lugar de la barra («10/0872023», Mayús + 7) o periodos de texto («06/21 - 12/21»). `bookDate` las lee y deja como texto las que no son una fecha (71 de 6 055).
+
+### 1.4 Lo que no se debe repetir
+
 - «Eliminar» borraba lo último registrado de **cualquier** establecimiento, no el que se veía, y dejaba T6 y guías huérfanos. No había «editar».
 - El año salía de la fecha de hoy y el mes anterior de `TEXT(...,"MMMM")` (idioma de Windows).
-- Los saldos se guardaban como valores: corregir un mes no corregía los siguientes. Sin mes anterior, el saldo pasaba a 0 sin aviso.
+- Los saldos se guardaban como valores: corregir un mes no corregía los siguientes. Sin mes anterior, el saldo daba «No hay datos» o 0 sin aviso.
 - `Val()` cortaba los decimales con coma («12,50» → 12).
 - Contraseñas escritas en el código y protección que no protegía nada; valores fijos (red «BELLAVISTA», 06502, 25 filas).
 
 ---
 
-## 2. Decisiones del usuario (2026-11-11)
+## 2. Decisiones del usuario
 
 | Tema | Decisión |
 |---|---|
-| Quién registra | **El responsable de farmacia** registra el IME de su establecimiento. |
-| Quién revisa | **Solo el responsable de su UNGET.** La DIRESA **no** lo ve. |
-| Venta | Se registran los **depósitos T6** y la web los **compara con la venta valorizada del mes del SISMED** (TFORMDET, VENTA × PRECIO): si se depositó menos, sale la deuda. |
-| Saldos 90 % / 10 % | **Bajan** con lo comprado (abastecimiento) y lo gastado (bienes y servicios): saldo = anterior + porcentaje de la venta − compras o gastos del mes. |
-| Historial del libro | **Todavía no.** El usuario dirá desde qué mes se importa: aún le falta llenar octubre 2026 en el libro, que fue el último mes. |
+| Quién registra (2026-11-11) | **El responsable de farmacia** registra el IME de su establecimiento. |
+| Quién revisa (2026-11-11) | **Solo el responsable de su UNGET.** La DIRESA **no** lo ve. |
+| Venta y deuda (2026-11-11) | Se registran los **depósitos T6** y la web los **compara con la venta valorizada del mes del SISMED** (VENTA × PRECIO): si se depositó menos, sale la deuda. |
+| Saldos y guías (2026-12-01, **reemplaza** lo del 2026-11-11) | **Como el libro:** las guías bajan el **reembolso SIS pendiente**; el 90 % sube con el 90 % de lo depositado y no baja; el 10 % sube con el 10 % y baja con los gastos de bienes y servicios. (El 2026-11-11 se había decidido que el 90 % bajara con las guías, porque se le dijo al usuario que las compras nunca se restaban; sí se restaban, del reembolso SIS. Con las cifras de 2026, restarlas del 90 % lo dejaba muy en negativo.) |
+| Qué guías (2026-12-01) | **Solo las de referencia SISMED**, sin Estrategia ni Transferencias, con la regla de las «Guías valorizadas» de Revisión de guías (`referenceGroup`, `countsForIme`). |
+| De dónde salen los datos del SISMED (2026-12-01) | **La web lee la carpeta `DATOS` del SISMED del establecimiento**, como Revisión de guías (Chrome y Edge; en otro navegador se suben los archivos): venta y consumos valorizados (TFORMDET), recetas por componente (TFORMATO) y guías de ingreso del mes (TMOVIM). A mano solo los T6, las boletas y los gastos. |
+| Historial del libro (2026-12-01) | **Se importa todo**, tal cual y de solo lectura (IME, T6 y guías), para consultarlo e imprimirlo; los saldos del último mes del libro son el punto de partida. La importación **se puede repetir**: solo agrega o actualiza meses. |
+| Desde cuándo (2026-12-01) | La web empieza con **enero 2027** (se registra en febrero): en diciembre los responsables aún no sabrán usarla. **Noviembre y diciembre 2026 se terminan en el libro** y se importan después. |
 
 ---
 
-## 3. Pendiente para empezar
+## 3. Cálculo en la web (`services/imeCalc.ts`)
 
-1. **El formato:** el libro INFOSISMED v4.1 (hojas IME e IME-CONSULTAR / Anexo N° 06) o un IME de un mes ya llenado, para que el formulario y la impresión sean los mismos.
-2. **De dónde sale la venta del SISMED** del mes en la web: que el responsable suba su TFORMDET del mes (como en Disponibilidad) o que el Toolkit de escritorio la envíe sola.
-3. **Desde qué mes** se importa el historial del libro (decisión del usuario, más adelante). Hasta entonces, el primer IME de cada establecimiento necesita su saldo inicial.
-4. Al construirlo: tablas nuevas en Supabase con su política de sesión (AGENTS.md §5: una tabla nueva sin política queda abierta a internet), acción por rol en `services/moduleActions.ts` y los cinco lugares de un módulo nuevo (AGENTS.md §4).
+- `imeMonth(saldosDelMesAnterior, datos)` arma todas las cifras del Anexo 06 de un mes: venta (lo depositado), lo regularizado, los bloques del 90 % y del 10 %, el saldo total, los reembolsos SIS e intervención, la deuda y los saldos con que cierra.
+- **Deuda** = deuda anterior + venta valorizada del SISMED − lo depositado (negativa si se depositó de más). Sin venta del SISMED (meses importados) queda como venía.
+- `imeChain` recorre los meses de un establecimiento: un mes importado trae sus saldos guardados; uno de la web los calcula **desde el mes anterior en el momento**, así que corregir un mes corrige los siguientes. **Si falta el mes anterior no se calcula** y se avisa (`missingPrevious`).
+- Todo se redondea a céntimos en cada paso.
+
+## 4. Importación del libro (`services/imeBook.ts`)
+
+`readImeBook(archivo)` lee solo las hojas del IME (0,4 s con el libro real) y devuelve cada mes con sus boletas, recetas, consumos, saldos guardados, texto de regularización, «No venta» / «No depósito», depósitos, guías, gastos y fondos, ordenados por establecimiento y mes, más la lista de establecimientos. Las líneas de detalle de un mes sin IME guardado se cuentan aparte (`orphans`) y no se importan.
+
+---
+
+## 5. Plan
+
+1. ~~Análisis del libro, cálculo e importación con pruebas~~ (2026-12-01).
+2. **Prototipo de la pantalla para aprobar** (registro del mes, lista de la UNGET, Anexo 06) antes de construirla.
+3. Tablas en Supabase con su política de sesión (AGENTS.md §5: una tabla nueva sin política queda abierta a internet), quién ve y edita (responsable de su establecimiento, la UNGET lo suyo, el ADMIN todo; la DIRESA no), acciones por rol en `services/moduleActions.ts` y los cinco lugares de un módulo nuevo (AGENTS.md §4). Botón de importar el libro.
+4. Lectura de la carpeta del SISMED: venta valorizada (`VENTA × PRECIO`), consumo SIS (`SIS × PRECIO`) e intervención (`INTERSAN × PRECIO`) del TFORMDET; recetas de TFORMATO (`REC_VTAS`, `REC_SIS`, `REC_INTS`, `REC_EXO`); guías de ingreso del mes de TMOVIM / TMOVIMDET con su referencia (solo SISMED) y valor.
+5. Anexo 06 en PDF, con las tres firmas.
+6. Listo antes de febrero 2027, con tiempo para que los responsables aprendan.
+
+### Por confirmar con el prototipo
+
+- Establecimientos con varias farmacias o puestos comunales: ¿un solo IME con todo sumado (como el código de 5 cifras del libro)?
+- Boletas (serie, del, al, anuladas): ¿se pueden sacar de TVENTA (el Toolkit de escritorio ya lee el comprobante, `VTANUMEDOC`) o se escriben?
+- Cuando la UNGET revisa un IME, ¿queda cerrado para el responsable?
