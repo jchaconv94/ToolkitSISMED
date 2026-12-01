@@ -5,29 +5,36 @@ import { STOCK_MONTHS, readIci, siteStock, stockByProduct, stockOwner, type Stoc
 import { buildStockWorkbook, stockFileName } from "./guidesReviewExport";
 
 // TFORMDET del SISMED del ICI con el saldo final de cada lote (solo los campos que se leen).
-type Row = { pre: string; mes: string; med: string; lote: string; stock: number; fec?: string; regsan?: string; tipsum?: string; ffinan?: string; precio?: number };
+type Row = { pre: string; mes: string; med: string; lote: string; stock: number; fec?: string; regsan?: string; tipsum?: string; ffinan?: string; precio?: number; saldo?: number; ingre?: number; reingre?: number; sis?: number; distri?: number; total?: number };
 const BASE_FIELDS: DbfFieldSpec[] = [["CODIGO_PRE", "C", 12], ["ANNOMES", "C", 6], ["CODIGO_MED", "C", 7], ["MEDLOTE", "C", 20], ["INGRE", "N", 12], ["REINGRE", "N", 8]];
-const STOCK_FIELDS: DbfFieldSpec[] = [["STOCK_FIN", "N", 14, 2], ["FEC_EXP", "D", 8], ["MEDREGSAN", "C", 15], ["TIPSUM2", "C", 2], ["FFINAN", "C", 2], ["PRECIO", "N", 12, 4]];
+const STOCK_FIELDS: DbfFieldSpec[] = [["STOCK_FIN", "N", 14, 2], ["FEC_EXP", "D", 8], ["MEDREGSAN", "C", 15], ["TIPSUM2", "C", 2], ["FFINAN", "C", 2], ["PRECIO", "N", 12, 4], ["SALDO", "N", 14, 2], ["SIS", "N", 14, 2], ["DISTRI", "N", 14, 2], ["TOTAL", "N", 14, 2]];
 const tformdet = (rows: Row[], withStock = true) =>
   openDbf(buildDbf(
     withStock ? [...BASE_FIELDS, ...STOCK_FIELDS] : BASE_FIELDS,
-    rows.map((r) => ({ CODIGO_PRE: r.pre, ANNOMES: r.mes, CODIGO_MED: r.med, MEDLOTE: r.lote, INGRE: 0, REINGRE: 0, STOCK_FIN: r.stock, FEC_EXP: r.fec ?? "", MEDREGSAN: r.regsan ?? "", TIPSUM2: r.tipsum ?? "", FFINAN: r.ffinan ?? "", PRECIO: r.precio ?? 0 })),
+    rows.map((r) => ({ CODIGO_PRE: r.pre, ANNOMES: r.mes, CODIGO_MED: r.med, MEDLOTE: r.lote, INGRE: r.ingre ?? 0, REINGRE: r.reingre ?? 0, STOCK_FIN: r.stock, FEC_EXP: r.fec ?? "", MEDREGSAN: r.regsan ?? "", TIPSUM2: r.tipsum ?? "", FFINAN: r.ffinan ?? "", PRECIO: r.precio ?? 0, SALDO: r.saldo ?? 0, SIS: r.sis ?? 0, DISTRI: r.distri ?? 0, TOTAL: r.total ?? 0 })),
   ));
 
 const lot = (pharmacy: string, product: string, lotNumber: string, stock: number, extra: Partial<StockLot> = {}): StockLot =>
-  ({ pharmacy, product, lot: lotNumber, expiry: "", regSan: "", supply: "", funding: "", price: 0, stock, ...extra });
+  ({ pharmacy, product, lot: lotNumber, expiry: "", regSan: "", supply: "", funding: "", price: 0, stock, moves: {}, ...extra });
 
 describe("Revisión de guías: saldo de cada lote del ICI", () => {
-  it("lee el saldo final con sus datos y deja fuera los lotes en cero", () => {
+  it("lee cada lote con sus movimientos del mes y su saldo final", () => {
     const ici = readIci(tformdet([
-      { pre: "06516", mes: "202611", med: "19421", lote: "L1", stock: 120.5, fec: "2027-03-31", regsan: "EN-01234", tipsum: "N", ffinan: "1", precio: 0.35 },
-      { pre: "06516", mes: "202611", med: "19422", lote: "L2", stock: 0 },
+      { pre: "06516", mes: "202611", med: "19421", lote: "L1", stock: 120.5, fec: "2027-03-31", regsan: "EN-01234", tipsum: "N", ffinan: "1", precio: 0.35, saldo: 80, ingre: 60, reingre: 5, sis: 24.5, total: 24.5 },
       { pre: "06516", mes: "202610", med: "19421", lote: "L1", stock: 80 },
     ]));
     expect(ici.stock?.get("202611")).toEqual([
-      { pharmacy: "06516", product: "19421", lot: "L1", expiry: "2027-03-31", regSan: "EN-01234", supply: "N", funding: "1", price: 0.35, stock: 120.5 },
+      { pharmacy: "06516", product: "19421", lot: "L1", expiry: "2027-03-31", regSan: "EN-01234", supply: "N", funding: "1", price: 0.35, stock: 120.5, moves: { SALDO: 80, INGRE: 60, REINGRE: 5, SIS: 24.5, TOTAL: 24.5 } },
     ]);
     expect(ici.stock?.get("202610")?.map((l) => l.stock)).toEqual([80]);
+  });
+
+  it("guarda el lote que quedó en cero si tuvo movimiento, y no el que no tiene nada", () => {
+    const ici = readIci(tformdet([
+      { pre: "06516", mes: "202611", med: "19421", lote: "SALIO", stock: 0, saldo: 30, distri: 30, total: 30 },
+      { pre: "06516", mes: "202611", med: "19422", lote: "NADA", stock: 0 },
+    ]));
+    expect(ici.stock?.get("202611")?.map((l) => [l.lot, l.moves])).toEqual([["SALIO", { SALDO: 30, DISTRI: 30, TOTAL: 30 }]]);
   });
 
   it(`guarda solo los últimos ${STOCK_MONTHS} meses del TFORMDET`, () => {
@@ -87,23 +94,32 @@ describe("Revisión de guías: Excel de stock", () => {
   const base = { warehouseName: "ALM. ANEXO BELLAVISTA", warehouseCode: "030S05", monthLabel: "Noviembre 2026", generatedAt: new Date(2026, 11, 1, 9, 30), productName };
   const values = (sheet: { getRow: (n: number) => { values: unknown } }, row: number) => (sheet.getRow(row).values as unknown[]).slice(1);
 
-  it("de un establecimiento: consolidado por producto y detalle por lote, sin columnas del establecimiento", () => {
+  it("de un establecimiento: la tabla desde la fila 1, consolidado por producto y el ICI de cada lote", () => {
     const workbook = buildStockWorkbook({ ...base, sites: [{ code: "06516", name: "P.S. La Libertad", microred: "Bellavista", lots: [
-      lot("06516", "19421", "L1", 100, { expiry: "2027-03-31", regSan: "EN-01234", supply: "N", funding: "1", price: 0.35 }),
-      lot("06516", "19421", "L2", 20),
-      lot("06516", "11302", "L3", 5),
+      lot("06516", "19421", "L1", 100, { expiry: "2027-03-31", regSan: "EN-01234", supply: "N", funding: "1", price: 0.35, moves: { SALDO: 90, INGRE: 30, REINGRE: 5, SIS: 25, TOTAL: 25 } }),
+      lot("06516", "19421", "L2", 20, { moves: { INGRE: 20 } }),
+      lot("06516", "11302", "L3", 5, { moves: { SALDO: 5 } }),
+      lot("06516", "11302", "L4", 0, { moves: { SALDO: 8, DISTRI: 8, TOTAL: 8 } }),
     ] }] });
     expect(workbook.worksheets.map((s) => s.name)).toEqual(["Consolidado", "Detallado"]);
     const consolidated = workbook.getWorksheet("Consolidado")!;
-    expect(values(consolidated, 4)).toEqual(["Código SISMED", "Descripción", "Stock actual"]);
-    expect(values(consolidated, 5)).toEqual(["11302", "IBUPROFENO 400 mg TAB", 5]);
-    expect(values(consolidated, 6)).toEqual(["19421", "PARACETAMOL 500 mg TAB", 120]);
+    expect(values(consolidated, 1)).toEqual(["Código SISMED", "Descripción", "Stock actual"]);
+    expect(values(consolidated, 2)).toEqual(["11302", "IBUPROFENO 400 mg TAB", 5]);
+    expect(values(consolidated, 3)).toEqual(["19421", "PARACETAMOL 500 mg TAB", 120]);
     const detail = workbook.getWorksheet("Detallado")!;
-    expect(values(detail, 4)).toEqual(["Código SISMED", "Descripción", "Lote", "Vencimiento", "Reg. sanitario", "Tipo de suministro", "Financiamiento", "Precio (S/)", "Stock"]);
-    const first = values(detail, 6);
-    expect(first.slice(0, 3)).toEqual(["19421", "PARACETAMOL 500 mg TAB", "L1"]);
-    expect(first[3]).toBeInstanceOf(Date);
-    expect(first.slice(4)).toEqual(["EN-01234", "N", "1", 0.35, 100]);
+    const head = values(detail, 1) as string[];
+    expect(head.slice(0, 8)).toEqual(["Código SISMED", "Descripción", "Lote", "Vencimiento", "Reg. sanitario", "Tip. sum.", "F. finan.", "Precio (S/)"]);
+    expect(head.slice(8, 11)).toEqual(["Saldo mes anterior", "Ingresos", "Reingresos"]);
+    expect(head).toContain("Distribución"); // solo porque un lote la tiene
+    expect(head).not.toContain("Transferencias");
+    expect(head.slice(-2)).toEqual(["Salidas (total)", "Saldo fin. disponible"]);
+    const at = (row: unknown[], label: string) => row[head.indexOf(label)];
+    const l1 = values(detail, 4);
+    expect(l1.slice(0, 3)).toEqual(["19421", "PARACETAMOL 500 mg TAB", "L1"]);
+    expect(l1[3]).toBeInstanceOf(Date);
+    expect([at(l1, "Saldo mes anterior"), at(l1, "Ingresos"), at(l1, "Reingresos"), at(l1, "S.I.S."), at(l1, "Salidas (total)"), at(l1, "Saldo fin. disponible")]).toEqual([90, 30, 5, 25, 25, 100]);
+    const l4 = values(detail, 3);
+    expect([l4[2], at(l4, "Distribución"), at(l4, "Saldo fin. disponible")]).toEqual(["L4", 8, 0]);
   });
 
   it("de todos: con el establecimiento y la farmacia, y aparte los que no tienen ICI del mes", () => {
@@ -112,11 +128,12 @@ describe("Revisión de guías: Excel de stock", () => {
       { code: "06519", name: "C.S. Nuevo Lima", microred: "Bellavista", lots: null },
     ] });
     expect(workbook.worksheets.map((s) => s.name)).toEqual(["Consolidado", "Detallado", "Sin ICI del mes"]);
-    expect(values(workbook.getWorksheet("Consolidado")!, 5)).toEqual(["06502", "Hospital II-E Bellavista", "Bellavista", "19421", "PARACETAMOL 500 mg TAB", 14]);
+    expect(values(workbook.getWorksheet("Consolidado")!, 2)).toEqual(["06502", "Hospital II-E Bellavista", "Bellavista", "19421", "PARACETAMOL 500 mg TAB", 14]);
     const detail = workbook.getWorksheet("Detallado")!;
-    expect(values(detail, 4).slice(0, 5)).toEqual(["Código EESS", "Establecimiento", "Microred", "Cód. farmacia", "Farmacia"]);
-    expect(values(detail, 6).slice(3, 5)).toEqual(["06502F02", "Farmacia de emergencia"]);
-    expect(values(workbook.getWorksheet("Sin ICI del mes")!, 5)).toEqual(["06519", "C.S. Nuevo Lima", "Bellavista"]);
+    expect(values(detail, 1).slice(0, 5)).toEqual(["Código EESS", "Establecimiento", "Microred", "Cód. farmacia", "Farmacia"]);
+    expect(values(detail, 3).slice(3, 5)).toEqual(["06502F02", "Farmacia de emergencia"]);
+    expect(values(workbook.getWorksheet("Sin ICI del mes")!, 1)).toEqual(["Código EESS", "Establecimiento", "Microred"]);
+    expect(values(workbook.getWorksheet("Sin ICI del mes")!, 2)).toEqual(["06519", "C.S. Nuevo Lima", "Bellavista"]);
   });
 
   it("nombra el archivo como el de la revisión, sin tildes", () => {

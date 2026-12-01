@@ -37,14 +37,19 @@ export const addTableSheet = (
   subtitle: string,
   columns: TableSheetColumn[],
   rows: (string | number | Date | null)[][],
+  /** `bare`: sin título ni subtítulo, la tabla desde la fila 1 (para trabajarla como datos). */
+  options: { bare?: boolean } = {},
 ) => {
-  const sheet = workbook.addWorksheet(name, { views: [{ state: "frozen", ySplit: 4 }] });
+  const headerRow = options.bare ? 1 : 4;
+  const sheet = workbook.addWorksheet(name, { views: [{ state: "frozen", ySplit: headerRow }] });
   sheet.columns = columns.map((column) => ({ width: column.width }));
-  sheet.getCell("A1").value = title;
-  sheet.getCell("A1").font = { bold: true, size: 14, color: { argb: "FF0F172A" } };
-  sheet.getCell("A2").value = subtitle;
-  sheet.getCell("A2").font = { size: 10, color: { argb: "FF64748B" } };
-  const header = sheet.getRow(4);
+  if (!options.bare) {
+    sheet.getCell("A1").value = title;
+    sheet.getCell("A1").font = { bold: true, size: 14, color: { argb: "FF0F172A" } };
+    sheet.getCell("A2").value = subtitle;
+    sheet.getCell("A2").font = { size: 10, color: { argb: "FF64748B" } };
+  }
+  const header = sheet.getRow(headerRow);
   header.values = columns.map((column) => column.header);
   header.height = 22;
   header.eachCell((cell) => {
@@ -64,6 +69,6 @@ export const addTableSheet = (
       cell.alignment = { vertical: "middle", horizontal: column.center ? "center" : "left" };
     });
   });
-  if (rows.length > 0) sheet.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + rows.length, column: columns.length } };
+  if (rows.length > 0) sheet.autoFilter = { from: { row: headerRow, column: 1 }, to: { row: headerRow + rows.length, column: columns.length } };
   return sheet;
 };

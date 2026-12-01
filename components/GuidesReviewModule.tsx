@@ -648,6 +648,10 @@ export const GuidesReviewModule: React.FC = () => {
       return;
     }
     const lots = stock.get(month);
+    if (lots?.some((l) => !l.moves)) {
+      toast.error("Para ver los movimientos de cada lote hay que volver a leer el SISMED del ICI (⋯ › Volver a leer el SISMED).");
+      return;
+    }
     if (!lots) {
       toast.error(stock.size
         ? `No está el saldo de ${monthLabel.toLowerCase()}: se guarda el de los últimos ${STOCK_MONTHS} meses del TFORMDET.`

@@ -6,7 +6,7 @@
  */
 import ExcelJS from "exceljs";
 import { addTableSheet, excelDate } from "./excelCells";
-import { GUIDE_STATE_LABEL, GUIDE_STATE_ORDER, guideStateOf, stockByProduct, type GuideLine, type GuideSummary, type ReviewLot, type ReviewSite, type StockLot } from "./guidesReview";
+import { GUIDE_STATE_LABEL, GUIDE_STATE_ORDER, ICI_MOVES, guideStateOf, stockByProduct, type GuideLine, type GuideSummary, type ReviewLot, type ReviewSite, type StockLot } from "./guidesReview";
 import { noteKey, type ReviewNotes } from "./guidesReviewNotes";
 import { formatNumber } from "./numberFormat";
 
@@ -247,8 +247,10 @@ export const buildGuideReportWorkbook = (input: GuideReportInput): ExcelJS.Workb
  * declaró en su ICI del mes (`STOCK_FIN` del TFORMDET del SISMED del ICI).
  * - **Consolidado**: una fila por producto (código SISMED, descripción y stock, la suma de sus
  *   lotes y farmacias).
- * - **Detallado**: una fila por lote, con la farmacia, el vencimiento, el registro sanitario, el
- *   tipo de suministro, el financiamiento y el precio.
+ * - **Detallado**: el ICI de cada lote (TFORMDET): farmacia, lote, vencimiento, registro
+ *   sanitario, tipo de suministro, financiamiento, precio, saldo del mes anterior, ingresos,
+ *   reingresos, cada salida, total y saldo final, para ver por dónde entró y salió cada lote.
+ * Las hojas van sin título: la tabla empieza en la fila 1 (pedido del usuario).
  * Con un solo establecimiento (el botón de su ventana) las hojas no llevan las columnas del
  * establecimiento; con todos, sí, y los que no tienen ICI del mes van en su propia hoja.
  */
@@ -276,11 +278,13 @@ const byText = (a: string, b: string) => a.localeCompare(b, "es", { sensitivity:
 export const buildStockWorkbook = (input: StockExportInput): ExcelJS.Workbook => {
   const workbook = new ExcelJS.Workbook();
   workbook.created = input.generatedAt;
+  // El mes y el almacén van en las propiedades del archivo (y en su nombre), no en las hojas.
+  workbook.title = `Stock según el ICI de ${input.monthLabel.toLowerCase()}`;
+  workbook.subject = `${input.warehouseName} (${input.warehouseCode})`;
+  // Sin título ni subtítulo: la tabla desde la fila 1 (pedido del usuario del 2026-12-01).
+  const bare = { bare: true };
   const single = input.sites.length === 1;
   const withStock = input.sites.filter((s) => s.lots);
-  const when = input.generatedAt.toLocaleString("es-PE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
-  const subtitle = `Saldo final del ICI de ${input.monthLabel.toLowerCase()} (SISMED del ICI) · ${input.warehouseName} (${input.warehouseCode}) · generado el ${when}`;
-  const title = single ? `Stock de ${input.sites[0].name}` : `Stock de los establecimientos · ${withStock.length} con ICI de ${input.monthLabel.toLowerCase()}`;
   const siteColumns = single ? [] : [
     { header: "Código EESS", width: 11, center: true },
     { header: "Establecimiento", width: 30 },
@@ -289,32 +293,36 @@ export const buildStockWorkbook = (input: StockExportInput): ExcelJS.Workbook =>
   const siteValues = (s: StockExportSite) => (single ? [] : [s.code, s.name, s.microred]);
   const name = (code: string) => input.productName(code) || code;
 
-  addTableSheet(workbook, "Consolidado", title, subtitle, [
+  addTableSheet(workbook, "Consolidado", "", "", [
     ...siteColumns,
     { header: "Código SISMED", width: 12, center: true },
     { header: "Descripción", width: 56 },
     { header: "Stock actual", width: 13, quantity: true, center: true },
   ], withStock.flatMap((s) => stockByProduct(s.lots!)
     .sort((a, b) => byText(name(a.product), name(b.product)))
-    .map((r) => [...siteValues(s), r.product, name(r.product), r.stock])));
+    .map((r) => [...siteValues(s), r.product, name(r.product), r.stock])), bare);
 
-  const pharmacies = new Set(withStock.flatMap((s) => s.lots!.map((l) => l.pharmacy)));
+  // Detallado: el ICI de cada lote (TFORMDET), para ver por dónde entró y salió cada uno.
+  const lots = withStock.flatMap((s) => s.lots!);
+  const pharmacies = new Set(lots.map((l) => l.pharmacy));
   const pharmacyColumns = single && pharmacies.size <= 1 ? [] : [
     { header: "Cód. farmacia", width: 12, center: true },
     { header: "Farmacia", width: 26 },
   ];
-  addTableSheet(workbook, "Detallado", title, subtitle, [
+  const moves = ICI_MOVES.filter((m) => m.always || lots.some((l) => l.moves?.[m.field]));
+  addTableSheet(workbook, "Detallado", "", "", [
     ...siteColumns,
     ...pharmacyColumns,
     { header: "Código SISMED", width: 12, center: true },
-    { header: "Descripción", width: 50 },
+    { header: "Descripción", width: 46 },
     { header: "Lote", width: 16, center: true },
     { header: "Vencimiento", width: 12, numFmt: "dd/mm/yyyy", center: true },
     { header: "Reg. sanitario", width: 15, center: true },
-    { header: "Tipo de suministro", width: 12, center: true },
-    { header: "Financiamiento", width: 13, center: true },
+    { header: "Tip. sum.", width: 9, center: true },
+    { header: "F. finan.", width: 9, center: true },
     { header: "Precio (S/)", width: 11, numFmt: "#,##0.00", center: true },
-    { header: "Stock", width: 11, quantity: true, center: true },
+    ...moves.map((m) => ({ header: m.label, width: Math.max(10, Math.min(14, m.label.length + 2)), quantity: true, center: true })),
+    { header: "Saldo fin. disponible", width: 13, quantity: true, center: true },
   ], withStock.flatMap((s) => [...s.lots!]
     // Por farmacia y producto, y sus lotes del que vence primero (los sin vencimiento al final).
     .sort((a, b) => byText(a.pharmacy, b.pharmacy) || byText(name(a.product), name(b.product)) || byText(a.expiry || "9999", b.expiry || "9999") || byText(a.lot, b.lot))
@@ -329,16 +337,17 @@ export const buildStockWorkbook = (input: StockExportInput): ExcelJS.Workbook =>
       l.supply,
       l.funding,
       l.price || "",
+      ...moves.map((m) => l.moves?.[m.field] ?? 0),
       l.stock,
-    ])));
+    ])), bare);
 
   const missing = input.sites.filter((s) => !s.lots);
   if (!single && missing.length) {
-    addTableSheet(workbook, "Sin ICI del mes", `Sin ICI de ${input.monthLabel.toLowerCase()}: no tienen stock en este archivo`, subtitle, [
+    addTableSheet(workbook, "Sin ICI del mes", "", "", [
       { header: "Código EESS", width: 11, center: true },
       { header: "Establecimiento", width: 34 },
       { header: "Microred", width: 24 },
-    ], missing.map((s) => [s.code, s.name, s.microred]));
+    ], missing.map((s) => [s.code, s.name, s.microred]), bare);
   }
   return workbook;
 };

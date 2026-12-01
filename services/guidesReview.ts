@@ -97,9 +97,9 @@ export interface IciData {
   /** Ingreso + reingreso por mes, código y producto|lote (solo lo distinto de cero). */
   received: Map<string, Map<string, Map<string, number>>>;
   /**
-   * Lotes con saldo al cierre de cada mes (`STOCK_FIN`), de los últimos `STOCK_MONTHS` meses,
-   * para el Excel de stock (2026-12-01, pedido del usuario). Falta en lo leído antes de ese día
-   * (una copia guardada) o si el TFORMDET no trae `STOCK_FIN`.
+   * Cada lote del ICI de los últimos `STOCK_MONTHS` meses, con sus movimientos y su saldo, para
+   * el Excel de stock (2026-12-01, pedido del usuario). Falta en lo leído antes de ese día (una
+   * copia guardada) o si el TFORMDET no trae `STOCK_FIN`.
    */
   stock?: Map<string, StockLot[]>;
 }
@@ -122,7 +122,47 @@ export interface StockLot {
   price: number;
   /** Saldo final disponible (`STOCK_FIN`). */
   stock: number;
+  /**
+   * Los movimientos del mes por campo del TFORMDET (`ICI_MOVES`), solo los distintos de cero:
+   * saldo anterior, ingresos, reingresos, cada salida, total… Para ver por dónde entró y salió
+   * cada lote (pedido del usuario del 2026-12-01). Falta en una copia guardada antes de ese día.
+   */
+  moves?: Record<string, number>;
 }
+
+/**
+ * Columnas del ICI que se leen de cada lote (TFORMDET), en el orden y con los nombres del ICI
+ * del SISMED (`docs/ICI_SISMED.md`). `always`: van siempre en el Excel; las demás (que el Excel
+ * del SISMED no muestra), solo si algún lote las tiene.
+ */
+export const ICI_MOVES: ReadonlyArray<{ field: string; label: string; always?: boolean }> = [
+  { field: "SALDO", label: "Saldo mes anterior", always: true },
+  { field: "INGRE", label: "Ingresos", always: true },
+  { field: "REINGRE", label: "Reingresos", always: true },
+  { field: "ING_REGULA", label: "Ingreso regula." },
+  { field: "VENTA", label: "Ventas", always: true },
+  { field: "SIS", label: "S.I.S.", always: true },
+  { field: "INTERSAN", label: "Interv. sanit.", always: true },
+  { field: "FAC_PERD", label: "F. pérdida", always: true },
+  { field: "DEFNAC", label: "Defensa nacional", always: true },
+  { field: "EXO", label: "Exoneración", always: true },
+  { field: "SOAT", label: "SOAT", always: true },
+  { field: "CREDHOSP", label: "Crédito hosp.", always: true },
+  { field: "OTR_CONV", label: "Otros conv.", always: true },
+  { field: "DEVOL", label: "Devolución", always: true },
+  { field: "VENCIDO", label: "Vencidos", always: true },
+  { field: "MERMA", label: "Merma", always: true },
+  { field: "DISTRI", label: "Distribución" },
+  { field: "TRANSF", label: "Transferencias" },
+  { field: "VENTAINST", label: "Venta inst." },
+  { field: "ESSALUD", label: "EsSalud" },
+  { field: "DEV_VEN", label: "Dev. vencidos" },
+  { field: "DEV_MERMA", label: "Dev. merma" },
+  { field: "OTRAS_SAL", label: "Otras sal.", always: true },
+  { field: "SAL_REGULA", label: "Regula.", always: true },
+  { field: "SAL_CONINS", label: "Cons. ins.", always: true },
+  { field: "TOTAL", label: "Salidas (total)", always: true },
+];
 
 export interface Place {
   name: string;
@@ -313,10 +353,11 @@ export const detailSummary = (tmovim: DbfTable, tmovimdet: DbfTable) => {
 };
 
 /**
- * Meses con el saldo de cada lote: el TFORMDET guarda años de ICI y el saldo de todos pesaría
- * decenas de MB en la copia de este equipo; para el Excel de stock basta el último año.
+ * Meses del ICI que se guardan lote por lote para el Excel de stock: con todas sus columnas, un
+ * año del TFORMDET de una UNGET (~16 000 lotes por mes) pesaría unos 100 MB en la copia de este
+ * equipo. Se revisan los meses recientes.
  */
-export const STOCK_MONTHS = 12;
+export const STOCK_MONTHS = 3;
 
 /** «AAAA-MM-DD» de un vencimiento: fecha del DBF, o texto «dd/mm/aaaa». */
 const isoDate = (value: unknown) => {
@@ -326,19 +367,28 @@ const isoDate = (value: unknown) => {
   return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : raw;
 };
 
-/** Lotes con saldo al cierre de los meses pedidos, con los campos que el TFORMDET traiga. */
+/**
+ * Cada lote del ICI de los meses pedidos, con sus movimientos y su saldo y los campos que el
+ * TFORMDET traiga. Van también los que quedaron en cero en el mes (tuvieron movimiento); no los
+ * que no tienen nada.
+ */
 export const readStock = (tformdet: DbfTable, months: Set<string>): Map<string, StockLot[]> => {
   const stock = new Map<string, StockLot[]>();
   if (!months.size || !dbfField(tformdet, "STOCK_FIN")) return stock;
   const has = (name: string) => Boolean(dbfField(tformdet, name));
   const supply = ["TIPSUM2", "TIPSUM"].find(has);
-  const optional = ["FEC_EXP", "MEDREGSAN", "FFINAN", "PRECIO", ...(supply ? [supply] : [])].filter(has);
+  const moveFields = ICI_MOVES.map((m) => m.field).filter(has);
+  const optional = ["FEC_EXP", "MEDREGSAN", "FFINAN", "PRECIO", ...(supply ? [supply] : []), ...moveFields].filter(has);
   const names = ["CODIGO_PRE", "ANNOMES", "CODIGO_MED", "MEDLOTE", "STOCK_FIN", ...optional];
-  const keep = (read: (name: string) => string) => months.has(read("ANNOMES")) && Number(read("STOCK_FIN").replace(",", ".")) !== 0;
-  for (const r of dbfRecords(tformdet, names, keep)) {
+  for (const r of dbfRecords(tformdet, names, (read) => months.has(read("ANNOMES")))) {
     const quantity = num(r.STOCK_FIN);
     const month = text(r.ANNOMES);
-    if (!quantity || !months.has(month)) continue;
+    const moves: Record<string, number> = {};
+    for (const field of moveFields) {
+      const value = num(r[field]);
+      if (value) moves[field] = value;
+    }
+    if (!quantity && !Object.keys(moves).length) continue;
     if (!stock.has(month)) stock.set(month, []);
     stock.get(month)!.push({
       pharmacy: text(r.CODIGO_PRE),
@@ -350,6 +400,7 @@ export const readStock = (tformdet: DbfTable, months: Set<string>): Map<string, 
       funding: text(r.FFINAN),
       price: num(r.PRECIO),
       stock: quantity,
+      moves,
     });
   }
   return stock;
