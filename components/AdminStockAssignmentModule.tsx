@@ -641,14 +641,14 @@ export const AdminStockAssignmentModule: React.FC = () => {
           <section className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex-1 space-y-2.5 p-5">
               <Paso numero={pasoColumnas} titulo="Columnas que verá el establecimiento">
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1 whitespace-nowrap">
                   <span className="mr-2 rounded-md bg-teal-50 px-2 py-0.5 text-[11px] font-bold text-teal-700">
                     {visibleColumns.length} de {STOCK_COLUMNS.length}
                   </span>
                   <button
                     type="button"
                     onClick={() => setVisibleColumns(STOCK_COLUMNS.map(c => c.key))}
-                    className="rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                    className="rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:px-2.5 sm:py-1"
                   >
                     Todas
                   </button>
@@ -656,7 +656,7 @@ export const AdminStockAssignmentModule: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setVisibleColumns(DEFAULT_STOCK_COLUMN_KEYS)}
-                    className="rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                    className="rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:px-2.5 sm:py-1"
                   >
                     Por omisión
                   </button>
@@ -664,7 +664,7 @@ export const AdminStockAssignmentModule: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setVisibleColumns([])}
-                    className="rounded-lg px-2.5 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                    className="rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-800 sm:px-2.5 sm:py-1"
                   >
                     Ninguna
                   </button>

@@ -1609,7 +1609,7 @@ export const AdminPanel: React.FC<{ currentView?: string }> = ({ currentView }) 
                                     <input
                                         type="text"
                                         placeholder="Buscar por nombre, DNI o usuario…"
-                                        className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-16 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100 md:h-10"
+                                        className={`h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 ${searchTerm ? "pr-16" : "pr-3"} text-ellipsis text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100 md:h-10`}
                                         value={searchTerm}
                                         onChange={e => setSearchTerm(e.target.value)}
                                     />

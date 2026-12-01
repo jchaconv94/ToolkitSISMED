@@ -1685,7 +1685,7 @@ export const AdminOrganizationModule: React.FC = () => {
                             <input
                                 type="text"
                                 placeholder="Buscar por nombre o código…"
-                                aria-label={`Buscar ${TAB_LABEL[activeTab].toLowerCase()}`}
+                                aria-label={`Buscar ${TAB_LABEL[activeTab] === TAB_LABEL[activeTab].toUpperCase() ? TAB_LABEL[activeTab] : TAB_LABEL[activeTab].toLowerCase()}`}
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
                                 className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-10 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-100 md:h-10"

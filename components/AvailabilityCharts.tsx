@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { StockStatus } from "../types";
 import type { DmeLevel } from "../services/stockStatus";
@@ -595,8 +595,31 @@ export const MonthlyBars: React.FC<{
 }> = ({ values, labels, cpa, highlight = null, height = 200, color = "#0d9488", lineLabel = "CPA", format = (v) => formatNumber(Math.round(v)), fullFormat, slot = 48, valueLabel = "Valor", onSelect, selected = null }) => {
   const n = values.length;
   const full = fullFormat ?? format;
-  const left = 52, right = 12, top = 30, bottom = 26;
-  const width = left + right + n * slot;
+  const left = 52, top = 30, bottom = 26;
+  // Ancho real del gráfico: en el teléfono, 12 meses dibujados a 48 por mes y achicados al
+  // ancho de la pantalla dejaban los números en 5 px (auditoría del celular, 2026-12-01).
+  // Ahí se dibuja al ancho real: cada mes del ancho que toca, los números de las barras solo
+  // si entran (si no, el del mes resaltado; los demás, al tocar) y los meses alternados.
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [boxW, setBoxW] = useState(0);
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const measure = () => setBoxW(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const natural = left + 12 + n * slot;
+  const compact = boxW > 0 && boxW < natural * 0.75;
+  const right = compact ? 6 : 12;
+  const slotW = compact ? (boxW - left - right) / n : slot;
+  const width = compact ? boxW : natural;
+  const pad = compact ? Math.max(2, slotW * 0.18) : 9;
+  const textW = (text: string) => text.length * 6.2 + 4;
+  const labelStep = compact ? Math.max(1, Math.ceil(textW(labels.reduce((a, b) => (b.length > a.length ? b : a), "")) / slotW)) : 1;
   const plotH = height - top - bottom;
   const max = Math.max(1, cpa ?? 0, ...values) * 1.1;
   const y = (v: number) => top + plotH - (v / max) * plotH;
@@ -606,7 +629,7 @@ export const MonthlyBars: React.FC<{
     return <p className="grid place-items-center rounded-xl bg-slate-50 text-[13px] text-slate-500" style={{ height: height - 40 }}>Sin consumo en el periodo.</p>;
   }
   return (
-    <>
+    <div ref={boxRef}>
     {tip.layer}
     <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="Consumo mensual" onMouseLeave={() => setHover(null)}>
       {[0, 0.5, 1].map((f) => (
@@ -622,7 +645,7 @@ export const MonthlyBars: React.FC<{
           {/* La leyenda de la línea va arriba, fuera de las barras, para no tapar sus valores. */}
           {(() => {
             const text = `${lineLabel} ${cpa >= 100 ? full(cpa) : cpa.toFixed(1).replace(".", ",")}`;
-            const x0 = width - right - text.length * 6.1 - 30;
+            const x0 = Math.max(4, width - right - text.length * 6.1 - 30);
             return (
               <>
                 <line x1={x0} x2={x0 + 22} y1={10} y2={10} stroke="#0f172a" strokeDasharray="5 4" strokeWidth={1.5} />
@@ -633,9 +656,11 @@ export const MonthlyBars: React.FC<{
         </g>
       )}
       {values.map((v, i) => {
-        const x = left + i * slot + 9;
-        const bw = slot - 18;
+        const x = left + i * slotW + pad;
+        const bw = slotW - pad * 2;
         const hl = !!highlight?.includes(i);
+        const showValue = v > 0 && (!compact || textW(format(v)) <= slotW || hl);
+        const showMonth = (n - 1 - i) % labelStep === 0;
         return (
           <g
             key={i}
@@ -645,15 +670,15 @@ export const MonthlyBars: React.FC<{
             opacity={selected !== null && selected !== i ? 0.35 : 1}
             {...tip.bind(<TipBox title={labels[i]} color={hl ? "#dc2626" : color} rows={[[valueLabel, full(v)], ...(cpa ? [[lineLabel, cpa >= 100 ? full(cpa) : cpa.toFixed(1).replace(".", ",")] as [string, string], ["Frente a la línea", cpa > 0 ? `${v >= cpa ? "+" : ""}${Math.round(((v - cpa) / cpa) * 100)} %` : "—"] as [string, string]] : [])]} note={hl ? "Mes de mayor consumo" : onSelect ? "Clic para ver la lista" : undefined} />)}
           >
-            <rect x={left + i * slot + 2} y={top} width={slot - 4} height={plotH} rx={6} fill={hover === i ? "#f1f5f9" : "transparent"} />
+            <rect x={left + i * slotW + 1} y={top} width={slotW - 2} height={plotH} rx={6} fill={hover === i ? "#f1f5f9" : "transparent"} />
             <rect x={x} y={y(v)} width={bw} height={Math.max(0, top + plotH - y(v))} rx={3} fill={hl ? "#dc2626" : color} opacity={hover === i ? 1 : highlight?.length && !hl ? 0.8 : 1} />
-            {v > 0 && <text x={x + bw / 2} y={y(v) - 4} textAnchor="middle" stroke="#ffffff" strokeWidth={3} paintOrder="stroke" strokeLinejoin="round" className="fill-slate-600 text-[10px] font-bold">{format(v)}</text>}
-            <text x={x + bw / 2} y={height - 8} textAnchor="middle" className="fill-slate-500 text-[10px]">{labels[i]}</text>
+            {showValue && <text x={compact ? Math.min(Math.max(x + bw / 2, textW(format(v)) / 2), width - textW(format(v)) / 2) : x + bw / 2} y={y(v) - 4} textAnchor="middle" stroke="#ffffff" strokeWidth={3} paintOrder="stroke" strokeLinejoin="round" className="fill-slate-600 text-[10px] font-bold">{format(v)}</text>}
+            {showMonth && <text x={x + bw / 2} y={height - 8} textAnchor="middle" className="fill-slate-500 text-[10px]">{labels[i]}</text>}
           </g>
         );
       })}
     </svg>
-    </>
+    </div>
   );
 };
 

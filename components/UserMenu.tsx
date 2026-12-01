@@ -236,7 +236,7 @@ export const UserMenu: React.FC<UserMenuProps> = ({ user, onOpenProfile, onLogou
               <li className="flex items-center gap-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-700"><SquarePlus className="h-[18px] w-[18px]" /></span><span>Elija <b>Agregar a inicio</b>.</span></li>
               <li className="flex items-center gap-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-slate-100 font-black text-teal-700">3</span><span>Confirme con <b>Agregar</b>.</span></li>
             </ol>
-            <button type="button" onClick={() => setIosHelp(false)} className="mt-5 h-11 w-full rounded-xl bg-slate-900 text-[14px] font-bold text-white">Entendido</button>
+            <button type="button" onClick={() => setIosHelp(false)} className="mt-5 h-11 w-full rounded-xl bg-teal-600 text-[14px] font-bold text-white hover:bg-teal-700">Entendido</button>
           </div>
         </div>,
         document.body,

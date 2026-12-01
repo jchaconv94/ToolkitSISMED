@@ -1201,7 +1201,7 @@ export const InputSection: React.FC<InputSectionProps> = ({
     {/* ANALYSIS CONFIGURATION MODAL (EXCLUSIONS) */}
     {isVaccineModalOpen && (
         <div className="fixed inset-0 z-[110000] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200 border border-gray-100">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-full overflow-y-auto animate-in zoom-in-95 duration-200 border border-gray-100">
                 {/* Modal Header */}
                 <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-teal-900 p-5 text-white flex items-center justify-between">
                     <div className="flex items-center gap-3">
@@ -1247,7 +1247,7 @@ export const InputSection: React.FC<InputSectionProps> = ({
                                      <Syringe className="h-5 w-5" />
                                 </div>
                                 <div className="text-left">
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                         <span className={`font-bold text-sm ${excludeVaccinesSelection ? 'text-teal-950' : 'text-gray-700'}`}>
                                             Excluir vacunas, toxoides y diluyentes
                                         </span>
@@ -1334,7 +1334,7 @@ export const InputSection: React.FC<InputSectionProps> = ({
                         </button>
                         <button 
                             onClick={handleRunAnalysis}
-                            className="flex-1 py-2.5 px-4 text-sm font-bold text-white bg-slate-900 rounded-xl hover:bg-slate-800 transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2"
+                            className="flex-1 py-2.5 px-4 text-sm font-bold text-white bg-teal-600 rounded-xl hover:bg-teal-700 transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2"
                         >
                             <Play className="h-4 w-4 fill-current" />
                             Ejecutar Análisis

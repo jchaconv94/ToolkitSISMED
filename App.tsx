@@ -338,7 +338,8 @@ const AuthenticatedApp: React.FC = () => {
                                 <ArrowLeft className="h-5 w-5" />
                             </button>
                         )}
-                        <span className={`${moduleHeader ? 'hidden sm:grid' : 'grid'} h-8 w-8 shrink-0 place-items-center rounded-xl md:h-9 md:w-9 ${headerTint.chip}`}>
+                        {/* En el teléfono no va el ícono: el nombre necesita ese espacio (auditoría del celular, 2026-12-01). */}
+                        <span className={`hidden h-8 w-8 shrink-0 place-items-center rounded-xl sm:grid md:h-9 md:w-9 ${headerTint.chip}`}>
                             <HeaderIcon aria-hidden="true" className="h-[18px] w-[18px]" />
                         </span>
                         {moduleHeader ? (
@@ -350,7 +351,7 @@ const AuthenticatedApp: React.FC = () => {
                                 <h2 className="hidden truncate text-base font-black text-slate-900 sm:block sm:text-[18px]">{headerTitle}</h2>
                             </>
                         ) : (
-                            <h2 className="truncate text-base font-black text-slate-900 sm:text-[18px]">{headerTitle}</h2>
+                            <h2 className="line-clamp-2 text-[15px] font-black leading-tight text-slate-900 sm:line-clamp-none sm:truncate sm:text-[18px]">{headerTitle}</h2>
                         )}
                     </div>
                     <div className="mx-4 hidden min-w-0 flex-1 justify-center md:flex">
