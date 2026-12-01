@@ -12,8 +12,8 @@
  * - los movimientos que el PDF del SISMED no muestra (reingresos, distribución, transferencias,
  *   regularización…) aparecen en su propia columna **solo si algún lote los tiene**, para que el
  *   saldo cuadre a la vista (docs/ICI_SISMED.md §2: el SISMED no muestra el reingreso);
- * - un establecimiento con varias farmacias sale con el ICI de cada una, una tras otra, cada una
- *   con su numeración de páginas.
+ * - el documento admite varias farmacias, una tras otra con su numeración, pero Revisión de guías
+ *   baja **un PDF por farmacia** (pedido del usuario del 2026-12-01).
  */
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";

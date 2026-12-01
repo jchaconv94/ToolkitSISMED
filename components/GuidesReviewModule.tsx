@@ -20,13 +20,13 @@ import { useAuth } from "../contexts/AuthContext";
 import { api } from "../services/api";
 import { formatNumber } from "../services/numberFormat";
 import { monthFull } from "../services/availabilityExport";
-import { GUIDE_STATE_ORDER, conceptLabel, looksLikeWarehouse, pharmacyLabel, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type IciProduct, type ReviewSite, type StockLot } from "../services/guidesReview";
+import { GUIDE_STATE_ORDER, conceptLabel, looksLikeWarehouse, pharmacyLabel, prescriptionsFor, sitePharmacies, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type IciProduct, type ReviewSite, type StockLot } from "../services/guidesReview";
 import { buildGuidesReviewWorkbook, guidesReviewFileName, siteCode } from "../services/guidesReviewExport";
 import { buildIciPdf, iciPdfFileName, type IciPdfSection } from "../services/iciPdf";
 import type { IciSource, SourceData, WarehouseSource } from "../services/guidesReviewLoad";
 import { applyNote, loadNotes, loadRecentNotes, noteKey, rememberNote, saveNotes, saveRecentNotes, suggestedNotes, type ReviewNotes } from "../services/guidesReviewNotes";
 import { loadSource, loadStockMonth } from "../services/guidesReviewClient";
-import { chooseSaveTarget, xlsxBlob } from "../services/saveFile";
+import { chooseSaveFolder, chooseSaveTarget, xlsxBlob } from "../services/saveFile";
 import {
   SOURCE_FILES,
   SOURCE_NAME,
@@ -700,14 +700,24 @@ export const GuidesReviewModule: React.FC = () => {
     }
   };
 
+  /** Farmacias de cada establecimiento con ICI en el mes: un PDF del ICI por cada una. */
+  const pharmaciesOf = useMemo(() => {
+    const codes = iciData?.ici.codes.get(month) ?? new Set<string>();
+    const destinations = new Set(items.map((i) => i.site.destination));
+    return new Map(items.map((i) => [i.site.destination, sitePharmacies(codes, i.site, destinations)]));
+  }, [iciData, month, items]);
+
   /**
    * El ICI del mes de un establecimiento en PDF, como el que descarga el SISMED (2026-12-01,
-   * pedido del usuario): una sección por farmacia (el hospital con cada una de las suyas), con
-   * sus recetas de TFORMATO. Sale del TFORMDET del SISMED del ICI, como el Excel.
+   * pedido del usuario), con sus recetas de TFORMATO. **Un PDF por farmacia** (pedido del usuario:
+   * «necesito que se descargue por separado»): con una, se pregunta dónde guardar el archivo; con
+   * varias (el hospital), la carpeta, una sola vez, y cada PDF va ahí con su nombre. Sale del
+   * TFORMDET del SISMED del ICI, como el Excel.
    */
   const exportIciPdf = async (item: ReviewItem) => {
     if (!warehouse || !month || !iciData) return;
-    if (!item.site.iciCode) {
+    const pharmacies = pharmaciesOf.get(item.site.destination) ?? [];
+    if (!item.site.iciCode || !pharmacies.length) {
       toast.error(`${item.name} no tiene su ICI de ${monthLabel.toLowerCase()} en el SISMED del ICI.`);
       return;
     }
@@ -724,8 +734,13 @@ export const GuidesReviewModule: React.FC = () => {
       toast.error("El TFORMDET de este SISMED no trae el saldo final de los lotes (STOCK_FIN): sin él no se arma el ICI.");
       return;
     }
-    const target = await chooseSaveTarget(iciPdfFileName(month, `${siteCode(item.site)} ${item.name}`));
-    if (!target) return;
+    const single = pharmacies.length === 1;
+    const fileOf = (code: string, name: string) => iciPdfFileName(month, `${code} ${name}`);
+    const nameOf = (code: string) => (single ? item.name : pharmacyName(code) || `${item.name} - ${code.slice(5)}`);
+    // Dónde guardar (solo se puede pedir justo después del clic).
+    const file = single ? await chooseSaveTarget(fileOf(pharmacies[0], item.name)) : null;
+    const folder = single ? null : await chooseSaveFolder();
+    if (!file && !folder) return;
     try {
       if (lots === undefined) {
         lots = await loadStockMonth({ stockMonth: month, files: await read!() });
@@ -742,21 +757,36 @@ export const GuidesReviewModule: React.FC = () => {
         byPharmacy.get(lot.pharmacy)!.push(lot);
       }
       const info = registry.get(item.site.destination) || (item.site.iciCode ? registry.get(item.site.iciCode) : undefined);
-      const single = byPharmacy.size === 1;
-      const sections: IciPdfSection[] = [...byPharmacy].sort(([a], [b]) => a.localeCompare(b)).map(([code, pharmacyLots]) => ({
+      const sections: IciPdfSection[] = pharmacies.filter((code) => byPharmacy.has(code)).map((code) => ({
         code,
-        name: single ? item.name : pharmacyName(code) || `${item.name} - ${code.slice(5)}`,
+        name: nameOf(code),
         red: info?.red || "",
         microred: item.microred,
-        lots: pharmacyLots,
-        prescriptions: iciData.ici.prescriptions?.get(`${month}|${code}`),
+        lots: byPharmacy.get(code)!,
+        prescriptions: prescriptionsFor(iciData.ici.prescriptions, month, code),
       }));
       if (!sections.length) {
         toast.error(`El ICI de ${monthLabel.toLowerCase()} de ${item.name} no tiene lotes.`);
         return;
       }
-      const doc = await buildIciPdf({ monthLabel, generatedAt: new Date(), sections, product: productInfo });
-      await target.write(doc.output("blob"));
+      const generatedAt = new Date();
+      for (const section of sections) {
+        const doc = await buildIciPdf({ monthLabel, generatedAt, sections: [section], product: productInfo });
+        const blob = doc.output("blob");
+        if (folder) await folder.write(fileOf(section.code, section.name), blob);
+        else await file!.write(blob);
+      }
+      if (folder) {
+        toast.success(`${formatNumber(sections.length)} PDF del ICI, uno por farmacia${folder.name ? `, en la carpeta «${folder.name}»` : ", en Descargas"}.`);
+      }
+      // Sin recetas: decir por qué, para que no parezca que el establecimiento no atendió.
+      const noPrescriptions = sections.filter((s) => !s.prescriptions).map((s) => s.code);
+      if (noPrescriptions.length) {
+        toast.warning(!iciData.ici.prescriptions
+          ? `${single ? "El PDF salió" : "Los PDF salieron"} sin «Nro. Recetas»: no se leyó TFORMATO.DBF del SISMED del ICI. ${ici?.folder ? "Vuelva a leer el SISMED (⋯)" : "Súbalo con los demás archivos (Cambiar las carpetas)"} y descárguelo otra vez.`
+          : `${single ? "El PDF salió" : "Hay PDF"} sin «Nro. Recetas»: TFORMATO.DBF del SISMED del ICI no trae las recetas de ${noPrescriptions.join(", ")} en ${monthLabel.toLowerCase()}.`,
+          { duration: 12000 });
+      }
     } catch (err) {
       console.error(err);
       toast.error("No se pudo preparar el PDF.");
@@ -782,6 +812,7 @@ export const GuidesReviewModule: React.FC = () => {
         canExport={canExport}
         onExport={exportExcel}
         onExportPdf={exportIciPdf}
+        pdfCount={(item) => pharmaciesOf.get(item.site.destination)?.length ?? 0}
         canReread={Boolean(warehouse?.folder || ici?.folder)}
         onReread={rereadAll}
         onChangeSources={() => setView("load")}
@@ -1095,6 +1126,8 @@ const ReviewResults: React.FC<{
   onExport: (only?: ReviewItem, list?: ReviewItem[]) => Promise<void>;
   /** El ICI del mes de un establecimiento en PDF, como el que descarga el SISMED. */
   onExportPdf: (item: ReviewItem) => Promise<void>;
+  /** Cuántos PDF del ICI salen de un establecimiento: uno por farmacia. */
+  pdfCount: (item: ReviewItem) => number;
   canReread: boolean;
   onReread: () => Promise<void>;
   onChangeSources: () => void;
@@ -1112,7 +1145,7 @@ const ReviewResults: React.FC<{
   notes: ReviewNotes;
   onNote: (keys: string[], text: string) => void;
   suggestions: string[];
-}> = ({ items, months, month, onMonth, monthLabel, warehouseName, warehouseCode, productName, isDesktop, canExport, onExport, onExportPdf, canReread, onReread, onChangeSources, guideDetailsOutdated, freshness, readingNow, notices, iciLive, lines, notes, onNote, suggestions }) => {
+}> = ({ items, months, month, onMonth, monthLabel, warehouseName, warehouseCode, productName, isDesktop, canExport, onExport, onExportPdf, pdfCount, canReread, onReread, onChangeSources, guideDetailsOutdated, freshness, readingNow, notices, iciLive, lines, notes, onNote, suggestions }) => {
   const [tab, setTab] = useState<"sites" | "lines">("sites");
   const [show, setShow] = useState<Show>("all");
   const [microred, setMicrored] = useState("");
@@ -1235,7 +1268,9 @@ const ReviewResults: React.FC<{
     const label = kind === "excel" ? "Excel" : "ICI PDF";
     const title = kind === "excel"
       ? `Excel de la revisión de ${item.name}: revisión, guías del almacén y stock`
-      : noIci ? `Falta importar su ICI de ${monthLabel.toLowerCase()}` : `ICI de ${monthLabel.toLowerCase()} de ${item.name} en PDF, como el del SISMED`;
+      : noIci ? `Falta importar su ICI de ${monthLabel.toLowerCase()}`
+        : pdfCount(item) > 1 ? `ICI de ${monthLabel.toLowerCase()} de ${item.name} en PDF, como el del SISMED: uno por farmacia (${pdfCount(item)}), en la carpeta que elija`
+        : `ICI de ${monthLabel.toLowerCase()} de ${item.name} en PDF, como el del SISMED`;
     return (
       <button
         type="button"
@@ -1592,6 +1627,7 @@ const ReviewResults: React.FC<{
           suggestions={suggestions}
           onExport={canExport ? (item) => onExport(item) : undefined}
           onExportPdf={canExport ? (item) => onExportPdf(item) : undefined}
+          pdfCount={pdfCount}
           guideDetailsOutdated={guideDetailsOutdated}
           onRereadWarehouse={canReread ? onReread : undefined}
           onChangeSources={onChangeSources}

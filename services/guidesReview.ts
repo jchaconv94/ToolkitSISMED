@@ -537,6 +537,29 @@ export const stockOwner = (pharmacy: string, destinations: Set<string>): string 
 export const siteStock = (lots: StockLot[], site: Pick<ReviewSite, "destination" | "iciCode">, destinations: Set<string>): StockLot[] | null =>
   site.iciCode ? lots.filter((l) => stockOwner(l.pharmacy, destinations) === site.destination) : null;
 
+/**
+ * Las farmacias (`CODIGO_PRE` con ICI en el mes) de un destino, con la regla de `stockOwner`: un
+ * PDF del ICI por cada una (2026-12-01, pedido del usuario: «un PDF por farmacia»). Vacío si el
+ * destino no tiene ICI del mes.
+ */
+export const sitePharmacies = (codes: Iterable<string>, site: Pick<ReviewSite, "destination" | "iciCode">, destinations: Set<string>): string[] =>
+  site.iciCode ? [...codes].filter((code) => stockOwner(code, destinations) === site.destination).sort() : [];
+
+/**
+ * Recetas de una farmacia en un mes. TFORMATO puede traer el código con otra forma que el
+ * TFORMDET (`06504` o `06504F01` para el mismo establecimiento con una sola farmacia): se prueba
+ * el código y su otra forma.
+ */
+export const prescriptionsFor = (prescriptions: Map<string, IciPrescriptions> | undefined, month: string, code: string): IciPrescriptions | undefined => {
+  if (!prescriptions) return undefined;
+  const variants = [code, code.length === 5 ? `${code}F01` : /F01$/i.test(code) ? code.slice(0, 5) : ""].filter(Boolean);
+  for (const variant of variants) {
+    const found = prescriptions.get(`${month}|${variant}`);
+    if (found) return found;
+  }
+  return undefined;
+};
+
 /** Saldo de un destino en el mes, por producto: la suma de sus lotes y farmacias. */
 export const stockByProduct = (lots: StockLot[]) => {
   const totals = new Map<string, number>();

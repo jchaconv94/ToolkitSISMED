@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openDbf } from "./dbfFile";
 import { buildDbf } from "./dbfTestUtils";
-import { readCatalog, readIci, readPrescriptions, type IciProduct, type StockLot } from "./guidesReview";
+import { prescriptionsFor, readCatalog, readIci, readPrescriptions, sitePharmacies, type IciProduct, type StockLot } from "./guidesReview";
 import { buildIciPdf, iciColumns, iciExpiry, iciMoney, iciPdfFileName, iciPrice, iciRows, iciTotals } from "./iciPdf";
 
 const lot = (product: string, lotNumber: string, stock: number, moves: Record<string, number>, extra: Partial<StockLot> = {}): StockLot =>
@@ -136,5 +136,28 @@ describe("ICI en PDF: el documento", () => {
 
   it("nombre del archivo sin tildes", () => {
     expect(iciPdfFileName("202611", "06562 P.S. Ledoy")).toBe("ICI_2026-11_06562_P_S_Ledoy.pdf");
+  });
+});
+
+describe("ICI en PDF: un PDF por farmacia y sus recetas", () => {
+  it("las farmacias de cada establecimiento con ICI del mes, con la regla del stock", () => {
+    const codes = ["06502F01", "06502F02", "06502F04", "06563F01", "06563F02", "06504"];
+    const destinations = new Set(["06502", "06563F01", "06563F02", "06504"]);
+    expect(sitePharmacies(codes, { destination: "06502", iciCode: "06502F01" }, destinations)).toEqual(["06502F01", "06502F02", "06502F04"]);
+    // Un puesto que el almacén atiende aparte es de su propia fila.
+    expect(sitePharmacies(codes, { destination: "06563F01", iciCode: "06563F01" }, destinations)).toEqual(["06563F01"]);
+    expect(sitePharmacies(codes, { destination: "06563F02", iciCode: "06563F02" }, destinations)).toEqual(["06563F02"]);
+    expect(sitePharmacies(codes, { destination: "06504", iciCode: "06504" }, destinations)).toEqual(["06504"]);
+    expect(sitePharmacies(codes, { destination: "06504", iciCode: null }, destinations)).toEqual([]);
+  });
+
+  it("las recetas aunque TFORMATO traiga el código con otra forma que el TFORMDET", () => {
+    const prescriptions = new Map([["202611|06504F01", { SIS: 229 }], ["202611|06562", { VENTA: 5 }]]);
+    expect(prescriptionsFor(prescriptions, "202611", "06504")).toEqual({ SIS: 229 });
+    expect(prescriptionsFor(prescriptions, "202611", "06562F01")).toEqual({ VENTA: 5 });
+    expect(prescriptionsFor(prescriptions, "202611", "06562")).toEqual({ VENTA: 5 });
+    expect(prescriptionsFor(prescriptions, "202610", "06562")).toBeUndefined();
+    expect(prescriptionsFor(prescriptions, "202611", "06502F02")).toBeUndefined();
+    expect(prescriptionsFor(undefined, "202611", "06562")).toBeUndefined();
   });
 });

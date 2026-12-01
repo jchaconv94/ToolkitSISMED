@@ -57,5 +57,43 @@ export const chooseSaveTarget = async (suggestedName: string): Promise<SaveTarge
   }
 };
 
+/** Una carpeta donde guardar varios archivos (`write(nombre, blob)`). */
+export interface FolderTarget {
+  write: (name: string, blob: Blob) => Promise<void>;
+  /** «folder»: el usuario eligió la carpeta (`name` es su nombre); «download»: van a Descargas. */
+  via: "folder" | "download";
+  name?: string;
+}
+
+type DirectoryHandle = { name: string; getFileHandle: (name: string, options: { create: boolean }) => Promise<FileHandle> };
+type DirectoryPicker = (options?: { id?: string; mode?: "read" | "readwrite" }) => Promise<DirectoryHandle>;
+
+/**
+ * Para guardar varios archivos de una vez (el ICI en PDF de cada farmacia, 2026-12-01): se pide
+ * la carpeta una sola vez (`showDirectoryPicker`, Chrome y Edge) y cada archivo se guarda ahí con
+ * su nombre. Sin esa ventana, cada archivo va a Descargas. `null` si el usuario canceló. Como
+ * `chooseSaveTarget`, se pide antes de armar los archivos.
+ */
+export const chooseSaveFolder = async (): Promise<FolderTarget | null> => {
+  const picker = (globalThis as { showDirectoryPicker?: DirectoryPicker }).showDirectoryPicker;
+  const downloads: FolderTarget = { via: "download", write: async (name, blob) => saveAs(blob, name) };
+  if (typeof picker !== "function") return downloads;
+  try {
+    const folder = await picker({ id: "toolkit-sismed-guardar", mode: "readwrite" });
+    return {
+      via: "folder",
+      name: folder.name,
+      write: async (name, blob) => {
+        const stream = await (await folder.getFileHandle(name, { create: true })).createWritable();
+        await stream.write(blob);
+        await stream.close();
+      },
+    };
+  } catch (err) {
+    if ((err as DOMException)?.name === "AbortError") return null;
+    return downloads;
+  }
+};
+
 /** Blob de un libro de Excel (`workbook.xlsx.writeBuffer()`). */
 export const xlsxBlob = (buffer: ArrayBuffer | Uint8Array) => new Blob([buffer as ArrayBuffer], { type: XLSX_TYPE });
