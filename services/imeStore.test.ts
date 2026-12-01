@@ -59,7 +59,7 @@ describe("IME guardado: importar el libro", () => {
       boletas: { serie: "107", del: 1, al: 2, demanda: 2, anuladas: 0, externas: 0 }, venta: 10, exoneracion90: 0, exoneracion10: 0,
       emitidas: { demanda: 2, sis: 0, interv: 0, exoneraciones: 0, donaciones: 0 }, dispensadas: { demanda: 2, sis: 0, interv: 0, exoneraciones: 0, donaciones: 0 },
       consumoSis: 0, consumoInterv: 0, balances: { saldo90: i, saldo10: 0, reembolsoSis: 0, reembolsoInterv: 0, deudas: [] },
-      regularizacion: "", noVenta: false, noDeposito: false, depositos: [], guias: [], gastos: [], fondos: [],
+      regularizacion: "", pagos: [], noVenta: false, noDeposito: false, depositos: [], guias: [], gastos: [], fondos: [],
     })),
   };
 

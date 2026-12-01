@@ -11,6 +11,7 @@ import * as XLSX from "xlsx";
 import { parseSheetNumber } from "./numberFormat";
 import type { ImeBalances, ImeDeposit, ImeExpense, ImeFund, ImeGuide, ImePeriod } from "./imeCalc";
 import { periodOf, round2 } from "./imeCalc";
+import { bookDebtChain, type BookDebtPayment } from "./imeBookDebts";
 
 export interface ImeRecipes {
   demanda: number;
@@ -36,6 +37,8 @@ export interface ImeBookMonth {
   balances: ImeBalances;
   /** Texto de la regularización («Se depositó S/.3178 de OCTUBRE y se regularizó: …»). */
   regularizacion: string;
+  /** Deudas de meses anteriores que se pagaron este mes, leídas de la regularización. */
+  pagos: BookDebtPayment[];
   noVenta: boolean;
   noDeposito: boolean;
   depositos: ImeDeposit[];
@@ -78,6 +81,7 @@ export const parseBookKey = (value: unknown): { site: string; period: ImePeriod;
   return { site: match[1], period: periodOf(Number(match[3]), MONTH_INDEX[match[2]]), line: Number(match[4] || 0) };
 };
 
+const totalOf = (debts: Array<{ amount: number }>) => debts.reduce((sum, d) => sum + d.amount, 0);
 const text = (value: unknown) => (value === null || value === undefined ? "" : String(value).trim());
 const amount = (value: unknown) => round2(parseSheetNumber(value));
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -153,10 +157,12 @@ export const readImeBook = (data: ArrayBuffer | Uint8Array): ImeBook => {
         saldo10: amount(row[11]),
         reembolsoSis: amount(row[23]),
         reembolsoInterv: amount(row[25]),
-        // El libro guarda una sola cifra: lo que quedó sin depositar al cerrar ese mes.
+        // Por ahora, lo que faltó depositar de la venta de este mes (DEUDA); al final se suman
+        // las de meses anteriores que siguen sin pagar (`bookDebtChain`).
         deudas: amount(row[27]) > 0 ? [{ period: key.period, amount: amount(row[27]) }] : [],
       },
       regularizacion: text(row[26]),
+      pagos: [],
       noVenta: false,
       noDeposito: false,
       depositos: [],
@@ -206,5 +212,15 @@ export const readImeBook = (data: ArrayBuffer | Uint8Array): ImeBook => {
     .filter((site) => site.code);
 
   const sorted = [...months.values()].sort((a, b) => a.site.localeCompare(b.site) || a.period.localeCompare(b.period));
+  // Deudas acumuladas: la DEUDA de cada mes menos lo que MESES REGULARIZADOS dice que se pagó después.
+  const bySite = new Map<string, ImeBookMonth[]>();
+  for (const month of sorted) bySite.set(month.site, [...(bySite.get(month.site) ?? []), month]);
+  for (const siteMonths of bySite.values()) {
+    const chain = bookDebtChain(siteMonths.map((m) => ({ period: m.period, deuda: totalOf(m.balances.deudas), regularizacion: m.regularizacion, depositado: m.venta })));
+    siteMonths.forEach((m, i) => {
+      m.pagos = chain[i].pagos;
+      m.balances.deudas = chain[i].deudas;
+    });
+  }
   return { months: sorted, sites, orphans };
 };

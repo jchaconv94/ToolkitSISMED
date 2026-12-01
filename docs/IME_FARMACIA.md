@@ -86,7 +86,7 @@ Las fechas vienen de muchas formas: número de serie de Excel, «05/10/2026», �
 ## 3. Cálculo en la web (`services/imeCalc.ts`)
 
 - `imeMonth(saldosDelMesAnterior, datos)` arma todas las cifras del Anexo 06 de un mes: venta (lo depositado), lo regularizado, los bloques del 90 % y del 10 %, el saldo total, los reembolsos SIS e intervención, la deuda y los saldos con que cierra.
-- **Deuda, mes por mes** (`applyDeposits`): a lo que se debía de cada mes anterior se suma la venta del mes, y cada T6 paga lo que dice (`paga`; sin reparto, la venta del mes). Queda la lista de lo pendiente por mes (`deudas` de los saldos) y lo pagado de más aparte. Sin venta del SISMED (meses importados) lo depositado solo paga deudas anteriores. Un mes importado del libro trae su deuda como una sola cifra de ese mes.
+- **Deuda, mes por mes** (`applyDeposits`): a lo que se debía de cada mes anterior se suma la venta del mes, y cada T6 paga lo que dice (`paga`; sin reparto, la venta del mes). Queda la lista de lo pendiente por mes (`deudas` de los saldos) y lo pagado de más aparte. Sin venta del SISMED (meses importados) lo depositado solo paga deudas anteriores. Un mes importado del libro trae sus deudas mes por mes, armadas con DEUDA y MESES REGULARIZADOS (§4.1).
 - `imeChain` recorre los meses de un establecimiento: un mes importado trae sus saldos guardados; uno de la web los calcula **desde el mes anterior en el momento**, así que corregir un mes corrige los siguientes. **Si falta el mes anterior no se calcula** y se avisa (`missingPrevious`).
 - Todo se redondea a céntimos en cada paso.
 
@@ -122,6 +122,24 @@ El pie lleva «Atrás» y «Siguiente»; «Siguiente» no avanza mientras haya a
 ## 4. Importación del libro (`services/imeBook.ts`)
 
 `readImeBook(archivo)` lee solo las hojas del IME (0,4 s con el libro real) y devuelve cada mes con sus boletas, recetas, consumos, saldos guardados, texto de regularización, «No venta» / «No depósito», depósitos, guías, gastos y fondos, ordenados por establecimiento y mes, más la lista de establecimientos. Las líneas de detalle de un mes sin IME guardado se cuentan aparte (`orphans`) y no se importan.
+
+### 4.1 Deudas del libro y sus pagos (`services/imeBookDebts.ts`, 2026-12-01)
+
+El libro anota la deuda en dos columnas de `DATOS_IME` (revisado en las macros del libro):
+
+- **DEUDA** (AB): lo que faltó depositar **de la venta de ese mes** («Clic aquí si faltó depositar ventas del mes», formulario `deuda`). Se anota desde **enero 2025**; antes está vacía.
+- **MESES REGULARIZADOS** (AA): en el mes del pago, qué deudas de meses anteriores se pagaron y cuánto. Lo arma el formulario «Regularizar depósitos» (hasta seis meses de `LISTA_MESES`, **sin año**, con su monto, y «otro motivo»): «Se depositó S/.0 de SETIEMBRE y se regularizó: S/.779.6 de AGOSTO»; sin venta en el mes, «Se regularizó el depósito de: S/.270.9, Motivo: deuda de agosto». Antes de 2025 se escribía a mano («Noviembre, Diciembre», «Octubre S/. 913.80 Del T6: …»).
+
+Al importar, `bookDebtChain` recorre los meses de cada establecimiento y deja en los saldos de cada mes **todas** las deudas que siguen sin pagar, mes por mes (antes se importaba solo la del propio mes y se perdían las anteriores: P.S. 06515 cerraba octubre 2026 debiendo «238,30» cuando debía 369,00), y en `pagos` lo que ese mes pagó de meses anteriores:
+
+- El mes sin año es el último con ese nombre antes del pago.
+- Si el mes nombrado no debe nada, el pago va a la deuda **del mismo monto** (en marzo 2026 dos establecimientos eligieron «ENERO» y la deuda era de febrero; «DEUDA DE INVENTARIO» de S/ 611,30 paga la deuda de 611,30).
+- Un mes **sin texto** que depositó justo lo que se debía se toma como pago y se marca «deducido» (4 casos en el libro: el responsable no llenó la regularización).
+- Lo que no se puede cruzar no cambia nada (pagos de diciembre 2024 o antes, cuando no se anotaba la deuda; «saldo de más»); el texto del libro se ve tal cual en el detalle del mes.
+
+Con el libro real: 268 pagos anotados y 4 deducidos; quedan S/ 5 243,72 por depositar en total, casi todo de setiembre a noviembre 2026. Las deudas más antiguas que siguen abiertas (hospital 06502: febrero y marzo 2026, S/ 1 830,90; 06525 noviembre 2025 y febrero 2026; 06785 febrero 2026) son meses en que hubo depósitos sin texto de regularización: solo quien revise los T6 puede decir si se pagaron.
+
+**Para que la web tenga las deudas corregidas hay que volver a importar el libro** (⋯ → «Importar del libro INFOSISMED»): reemplaza los meses del libro y no toca los registrados en la web.
 
 ---
 
