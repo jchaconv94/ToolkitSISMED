@@ -95,8 +95,8 @@ const SummaryCard: React.FC<{
       <Watermark aria-hidden="true" className="pointer-events-none absolute -right-6 -top-8 h-32 w-32 rotate-[-12deg] text-slate-100" strokeWidth={1.5} />
       <div className="relative flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="truncate text-[14px] font-black text-slate-900">{title}</h2>
-          {hint && <p className="truncate text-[12px] text-slate-500">{hint}</p>}
+          <h2 className="text-[14px] font-black leading-snug text-slate-900 sm:truncate">{title}</h2>
+          {hint && <p className="text-[12px] leading-snug text-slate-500 sm:truncate">{hint}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {refresh && (
@@ -111,8 +111,9 @@ const SummaryCard: React.FC<{
               <RefreshCw className={`h-4 w-4 ${refresh.busy ? "animate-spin text-teal-600" : ""}`} />
             </button>
           )}
-          <button type="button" onClick={() => onNavigate(link.module)} className="flex items-center gap-0.5 text-[12.5px] font-bold text-teal-700 hover:text-teal-800">
-            {link.label}<ChevronRight className="h-4 w-4" />
+          <button type="button" onClick={() => onNavigate(link.module)} className="-my-2 flex items-center gap-0.5 py-2 text-[12.5px] font-bold text-teal-700 hover:text-teal-800">
+            {/* En el teléfono «Ver»: el nombre completo dejaba el título en «Stock actuali…». */}
+            <span className="sm:hidden">Ver</span><span className="hidden sm:inline">{link.label}</span><ChevronRight className="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -123,9 +124,9 @@ const SummaryCard: React.FC<{
       </div>
       <div className="relative mt-3 grid grid-cols-3 gap-3">
         {figures.map(f => (
-          <button key={f.label} type="button" onClick={() => onNavigate(f.module)} className={`flex min-w-0 items-baseline gap-1.5 rounded-md text-left transition-opacity hover:opacity-75 ${f.value === 0 ? "opacity-50" : ""}`}>
+          <button key={f.label} type="button" onClick={() => onNavigate(f.module)} className={`flex min-w-0 flex-col items-start gap-1 rounded-md text-left transition-opacity hover:opacity-75 sm:flex-row sm:items-baseline sm:gap-1.5 ${f.value === 0 ? "opacity-50" : ""}`}>
             <span className={`text-[22px] font-black leading-none ${f.text}`}>{f.value}</span>
-            <span className="truncate text-[12.5px] font-semibold text-slate-500">{f.label}</span>
+            <span className="text-[12.5px] font-semibold leading-tight text-slate-500 sm:truncate">{f.label}</span>
           </button>
         ))}
       </div>

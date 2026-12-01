@@ -380,7 +380,7 @@ export const TableSearch: React.FC<{
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      className={`${filterInputClass} pl-9 pr-9 [&::-webkit-search-cancel-button]:hidden`}
+      className={`${filterInputClass} pl-9 ${value ? "pr-9" : "pr-3"} text-ellipsis [&::-webkit-search-cancel-button]:hidden`}
     />
     {value && (
       <button type="button" onClick={() => onChange("")} aria-label="Borrar búsqueda" className="absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">

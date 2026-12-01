@@ -33,7 +33,7 @@ export const MobileTabBar: React.FC<MobileTabBarProps> = ({ sections, activeTab,
   return (
     <nav
       aria-label="Secciones"
-      className="flex shrink-0 border-t border-slate-200 bg-white/95 px-2 pt-2 backdrop-blur md:hidden"
+      className="flex shrink-0 border-t border-slate-200 bg-white/95 px-1 pt-2 backdrop-blur md:hidden"
       style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom))" }}
     >
       {tabs.map(({ id, label, icon: Icon, onClick }) => {
@@ -51,7 +51,7 @@ export const MobileTabBar: React.FC<MobileTabBarProps> = ({ sections, activeTab,
             <span className={`grid h-8 w-14 max-w-full place-items-center rounded-full transition-colors ${active ? "bg-teal-50" : ""}`}>
               <Icon aria-hidden="true" className="h-5 w-5" />
             </span>
-            <span className="max-w-full truncate leading-none">{label}</span>
+            <span className="max-w-full truncate leading-none tracking-[-0.02em]">{label}</span>
           </button>
         );
       })}

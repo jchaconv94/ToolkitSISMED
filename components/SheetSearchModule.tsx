@@ -5503,7 +5503,7 @@ function processSheet(sheet) {
                         abrirBusquedaEnLaUnget({ query: ungetSearchTerm }, "region");
                       }
                     }}
-                    className="w-full pl-10 pr-12 py-2.5 bg-white border border-slate-200 hover:border-slate-300 focus:bg-white focus:border-teal-500 rounded-xl text-sm transition-all focus:outline-none focus:ring-4 focus:ring-teal-500/10 placeholder:text-slate-450 shadow-2xs font-medium text-slate-800"
+                    className={`w-full pl-10 ${ungetSearchTerm ? "pr-12" : "pr-3"} text-ellipsis py-2.5 bg-white border border-slate-200 hover:border-slate-300 focus:bg-white focus:border-teal-500 rounded-xl text-sm transition-all focus:outline-none focus:ring-4 focus:ring-teal-500/10 placeholder:text-slate-450 shadow-2xs font-medium text-slate-800`}
                   />
                   {ungetSearchTerm && (
                     <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
@@ -5606,7 +5606,7 @@ function processSheet(sheet) {
                         abrirBusquedaEnLaUnget({ query: sheetSearchTerm });
                       }
                     }}
-                    className="w-full pl-10 pr-14 sm:pr-32 md:pr-10 py-2.5 bg-white border border-slate-200 hover:border-slate-300 focus:bg-white focus:border-teal-500 rounded-xl text-sm transition-all focus:outline-none focus:ring-4 focus:ring-teal-500/10 placeholder:text-slate-450 shadow-2xs font-medium text-slate-800"
+                    className="w-full pl-10 pr-14 sm:pr-32 md:pr-10 text-ellipsis py-2.5 bg-white border border-slate-200 hover:border-slate-300 focus:bg-white focus:border-teal-500 rounded-xl text-sm transition-all focus:outline-none focus:ring-4 focus:ring-teal-500/10 placeholder:text-slate-450 shadow-2xs font-medium text-slate-800"
                   />
                   <div className="absolute inset-y-0 right-0 pr-1.5 flex items-center gap-1.5">
                     {sheetSearchTerm && (
@@ -6300,7 +6300,7 @@ function processSheet(sheet) {
                           <div className="flex items-start gap-3">
                             <div className="min-w-0 flex-1">
                               <p className="text-[14px] font-bold leading-snug text-slate-900">{item.name}</p>
-                              <p className="mt-0.5 truncate text-[12px] text-slate-500">
+                              <p className="mt-0.5 text-[12px] leading-snug text-slate-500">
                                 {[territoryOf(item), item.isConnecting ? "" : `${item.total} establecimientos`].filter(Boolean).join(" · ")}
                               </p>
                             </div>

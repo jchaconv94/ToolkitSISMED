@@ -781,14 +781,15 @@ const HistoryEstablishmentDrawer: React.FC<{
   return createPortal(
     <div className="fixed inset-0 z-[100000] flex justify-end bg-slate-900/40 md:backdrop-blur-[2px]" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <aside role="dialog" aria-label={info?.name || code} className="flex h-full w-full flex-col bg-white shadow-2xl animate-in slide-in-from-right duration-200 md:w-[620px]">
-        <div className="flex items-start gap-3 border-b border-slate-200 px-4 py-3.5 md:px-5">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 px-4 py-3 md:flex-nowrap md:items-start md:px-5 md:py-3.5">
+          {/* En el teléfono, ‹ N de M › y la X van en su propia fila y el nombre usa todo el ancho. */}
+          <div className="order-last min-w-0 basis-full md:order-none md:basis-auto md:flex-1">
             <div className="flex flex-wrap items-center gap-2"><CodeChip code={code} />{pctNow("all") !== null && <LevelChip level={levelOf(pctNow("all")!)} />}</div>
             <h3 className="mt-1 text-[16px] font-black leading-snug text-slate-900">{info?.name || code}</h3>
             <p className="truncate text-[12.5px] text-slate-500">{[info?.microred, info?.red].filter(Boolean).join(" · ") || "Sin registro"}</p>
           </div>
           <DrawerNavButtons nav={nav} />
-          <button type="button" onClick={onClose} aria-label="Cerrar" className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+          <button type="button" onClick={onClose} aria-label="Cerrar" className="ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-slate-100 md:ml-0"><X className="h-5 w-5" /></button>
         </div>
         <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4 md:px-5">
           {month && (

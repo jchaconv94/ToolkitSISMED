@@ -276,7 +276,7 @@ export const BackupsSismedModule: React.FC = () => {
     <div className="space-y-4 pb-24">
       {isAdmin && (
         <div className="flex">
-          <div className="flex min-w-0 flex-1 rounded-xl border border-slate-200 bg-white p-1 sm:inline-flex sm:flex-none" role="tablist">
+          <div className="flex min-w-0 flex-1 rounded-xl bg-slate-100 p-1 sm:inline-flex sm:flex-none" role="tablist">
             {([["backups", "Backups", FolderDown], ["consumo", "Consumo", Gauge]] as const).map(([id, label, Icon]) => (
               <button
                 key={id}
@@ -285,7 +285,7 @@ export const BackupsSismedModule: React.FC = () => {
                 aria-selected={tab === id}
                 onClick={() => setTab(id)}
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg px-4 py-1.5 text-[12.5px] font-bold transition-colors sm:flex-none ${
-                  tab === id ? "bg-slate-900 text-white" : "text-slate-500 hover:text-slate-800"
+                  tab === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
                 }`}
               >
                 <Icon className="h-4 w-4" /> {label}

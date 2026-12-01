@@ -289,7 +289,7 @@ export const DeficiencyCaptureModal: React.FC<DeficiencyCaptureModalProps> = ({
               </p>
               <button
                 onClick={onClose}
-                className="mt-4 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all"
+                className="mt-4 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition-all"
               >
                 Volver a la selección
               </button>

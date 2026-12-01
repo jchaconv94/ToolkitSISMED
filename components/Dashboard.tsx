@@ -314,7 +314,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                    {selectedStatusFilter && (
                       <button
                          onClick={() => onStatusFilterChange?.(null)}
-                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black bg-slate-900 text-white hover:bg-slate-800 transition-all shadow-xs"
+                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black bg-teal-600 text-white hover:bg-teal-700 transition-all shadow-xs"
                          title="Quitar filtro de la matriz"
                       >
                          <span>Filtro: {selectedStatusFilter}</span>
@@ -362,11 +362,11 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                             <YAxis 
                                 axisLine={{ stroke: '#E5E7EB', strokeWidth: 1.5 }}
                                 tickLine={false}
-                                tick={{ fill: '#9CA3AF', fontSize: 9, fontWeight: 500 }}
+                                tick={{ fill: '#9CA3AF', fontSize: 10, fontWeight: 500 }}
                                 domain={[0, 100]}
                                 ticks={[0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]}
                                 tickFormatter={(value) => `${value}%`}
-                                width={30}
+                                width={40}
                             />
                             <Tooltip content={<CustomStatusTooltip />} cursor={{ fill: '#F9FAFB' }} />
                             <Bar 
@@ -444,7 +444,7 @@ export const Dashboard: React.FC<DashboardProps> = React.memo(({
                                 type="category" 
                                 axisLine={false} 
                                 tickLine={false}
-                                tick={{ fontSize: 9, fontWeight: 'bold', fill: '#6B7280' }}
+                                tick={{ fontSize: 10, fontWeight: 'bold', fill: '#6B7280' }}
                                 width={50}
                             />
                             <Tooltip content={<CustomDistTooltip />} cursor={{fill: 'transparent'}} />

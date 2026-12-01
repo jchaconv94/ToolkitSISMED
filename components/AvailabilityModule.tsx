@@ -1017,7 +1017,8 @@ export const AvailabilityModule: React.FC = () => {
                 </button>
               )}
             </div>
-            <p className="truncate text-[12.5px] text-slate-500">
+            {/* En el teléfono va en dos líneas: cortada se perdía el periodo («(di…»). */}
+            <p className="text-[12.5px] leading-snug text-slate-500 md:truncate">
               Datos al corte de <b className="font-bold text-slate-700">{cut ? monthLabel(cut) : "—"}</b> · {months.length} {months.length === 1 ? "mes" : "meses"} de consumo{months.length > 1 ? ` (${monthLabel(months[0])} a ${monthLabel(cut)})` : ""}
               {stored && <span title={`${stored.name} · guardado el ${new Date(stored.savedAt).toLocaleString("es-PE")}`}> · guardado en este equipo</span>}
             </p>
