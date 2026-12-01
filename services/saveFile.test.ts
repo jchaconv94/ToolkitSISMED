@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chooseSaveTarget } from "./saveFile";
+import { chooseSaveFolder, chooseSaveTarget } from "./saveFile";
 
-const global = globalThis as { showSaveFilePicker?: unknown };
+const global = globalThis as { showSaveFilePicker?: unknown; showDirectoryPicker?: unknown };
 
 describe("Guardar como", () => {
-  afterEach(() => { delete global.showSaveFilePicker; });
+  afterEach(() => { delete global.showSaveFilePicker; delete global.showDirectoryPicker; });
 
   it("sin la ventana del sistema (Firefox, Safari, celular), va a Descargas", async () => {
     expect((await chooseSaveTarget("Stock.xlsx"))?.via).toBe("download");
@@ -29,5 +29,25 @@ describe("Guardar como", () => {
   it("si el navegador no deja abrirla, va a Descargas", async () => {
     global.showSaveFilePicker = async () => { throw new DOMException("sin clic", "SecurityError"); };
     expect((await chooseSaveTarget("Stock.xlsx"))?.via).toBe("download");
+  });
+
+  it("varios archivos: se elige la carpeta una vez y cada uno va con su nombre", async () => {
+    const written: string[] = [];
+    global.showDirectoryPicker = async () => ({
+      name: "ICI noviembre",
+      getFileHandle: async (name: string) => ({ createWritable: async () => ({ write: async () => { written.push(name); }, close: async () => undefined }) }),
+    });
+    const folder = await chooseSaveFolder();
+    expect(folder?.via).toBe("folder");
+    expect(folder?.name).toBe("ICI noviembre");
+    await folder!.write("ICI_2026-11_06502F01.pdf", new Blob(["a"]));
+    await folder!.write("ICI_2026-11_06502F02.pdf", new Blob(["b"]));
+    expect(written).toEqual(["ICI_2026-11_06502F01.pdf", "ICI_2026-11_06502F02.pdf"]);
+  });
+
+  it("sin la ventana de carpeta, a Descargas; si se cancela, nada", async () => {
+    expect((await chooseSaveFolder())?.via).toBe("download");
+    global.showDirectoryPicker = async () => { throw new DOMException("cancelado", "AbortError"); };
+    expect(await chooseSaveFolder()).toBeNull();
   });
 });

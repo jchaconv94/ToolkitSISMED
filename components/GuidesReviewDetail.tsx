@@ -321,8 +321,10 @@ export const GuidesReviewDetail: React.FC<{
   suggestions: string[];
   /** El Excel del establecimiento: revisión, guías del almacén y stock de su ICI del mes. */
   onExport?: (item: ReviewItem) => Promise<void>;
-  /** Su ICI del mes en PDF, como el que descarga el SISMED. */
+  /** Su ICI del mes en PDF, como el que descarga el SISMED: uno por farmacia. */
   onExportPdf?: (item: ReviewItem) => Promise<void>;
+  /** Cuántos PDF salen de un establecimiento (uno por farmacia). */
+  pdfCount?: (item: ReviewItem) => number;
   /**
    * Lo leído del almacén es de antes del 2026-11-06 y no trae la referencia ni el valor de las
    * guías: «folder» se arregla volviendo a leer la carpeta, «files» subiendo otra vez los archivos.
@@ -330,7 +332,7 @@ export const GuidesReviewDetail: React.FC<{
   guideDetailsOutdated?: "folder" | "files" | null;
   onRereadWarehouse?: () => Promise<void>;
   onChangeSources?: () => void;
-}> = ({ items, index, onIndex, onClose, productName, monthLabel, isDesktop, lines, notes, onNote, suggestions, onExport, onExportPdf, guideDetailsOutdated, onRereadWarehouse, onChangeSources }) => {
+}> = ({ items, index, onIndex, onClose, productName, monthLabel, isDesktop, lines, notes, onNote, suggestions, onExport, onExportPdf, pdfCount, guideDetailsOutdated, onRereadWarehouse, onChangeSources }) => {
   const item = items[index];
   const site = item.site;
   const noIci = !site.iciCode;
@@ -564,6 +566,7 @@ export const GuidesReviewDetail: React.FC<{
   ) : null;
 
   const [exportingPdf, setExportingPdf] = useState(false);
+  const pdfs = pdfCount?.(item) ?? 1;
   const exportPdf = async () => {
     if (!onExportPdf) return;
     setExportingPdf(true);
@@ -637,11 +640,13 @@ export const GuidesReviewDetail: React.FC<{
                   type="button"
                   onClick={() => void exportPdf()}
                   disabled={exportingPdf || noIci}
-                  title={noIci ? `Falta importar su ICI de ${monthLabel.toLowerCase()}` : `Su ICI de ${monthLabel.toLowerCase()} en PDF, como el que descarga el SISMED`}
+                  title={noIci ? `Falta importar su ICI de ${monthLabel.toLowerCase()}`
+                    : pdfs > 1 ? `Su ICI de ${monthLabel.toLowerCase()} en PDF, como el que descarga el SISMED: uno por farmacia (${pdfs}), en la carpeta que elija`
+                    : `Su ICI de ${monthLabel.toLowerCase()} en PDF, como el que descarga el SISMED`}
                   className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 md:flex-none md:px-5"
                 >
                   {exportingPdf ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-teal-600" /> : <FileText className="h-4 w-4 shrink-0 text-teal-600" />}
-                  <span className="truncate">{exportingPdf ? "Preparando…" : "ICI en PDF"}</span>
+                  <span className="truncate">{exportingPdf ? "Preparando…" : pdfs > 1 ? `ICI en PDF (${pdfs} farmacias)` : "ICI en PDF"}</span>
                 </button>
               )}
               {onExport && (
