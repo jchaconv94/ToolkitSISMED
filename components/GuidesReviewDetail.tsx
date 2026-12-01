@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Download, Loader2, Package, PackageCheck, PackageMinus, PackagePlus, PackageX, PenLine, RefreshCw } from "lucide-react";
-import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, Download, Loader2, PackageCheck, PackageMinus, PackagePlus, PackageX, PenLine, RefreshCw } from "lucide-react";
+import { ResponsiveDialog, dialogSecondaryButton } from "./ui/ResponsiveDialog";
+import { GuidesReviewExcelMenu } from "./GuidesReviewExcelMenu";
 import { EmptyState, KpiCard, KpiStrip, StatusChip, TableSearch, UnderlineTabs, toneDotClass, useTableSort, type Tone } from "./ui/kit";
 import { CustomSelect } from "./ui/CustomSelect";
 import { SortableTableHead, useFloatingTableHead, type SortableHeadColumn } from "./ui/FloatingTableHead";
@@ -643,29 +644,20 @@ export const GuidesReviewDetail: React.FC<{
         <button type="button" onClick={() => setGuideAt(null)} className={dialogSecondaryButton}>Volver a las guías</button>
       ) : (
         <>
-          {/* En el teléfono la ventana se cierra con la X de arriba: tres botones no entraban. */}
-          <button type="button" onClick={onClose} className={`${dialogSecondaryButton} ${onExportStock ? "hidden md:block" : ""}`}>Cerrar</button>
+          <button type="button" onClick={onClose} className={dialogSecondaryButton}>Cerrar</button>
           {(onExportStock || onExport) && (
-            <div className="flex min-w-0 flex-1 items-center gap-2 md:ml-auto md:flex-none">
-              {onExportStock && (
-                <button
-                  type="button"
-                  onClick={() => void exportStock()}
-                  disabled={exportingStock || noIci}
-                  title={noIci ? `Falta importar su ICI de ${monthLabel.toLowerCase()}: sin él no se sabe su stock` : "Saldo de su ICI del mes: consolidado por producto y detallado por lote"}
-                  className={`${dialogSecondaryButton} flex items-center gap-2`}
-                >
-                  {exportingStock ? <Loader2 className="h-4 w-4 animate-spin" /> : <Package className="h-4 w-4 text-teal-600" />}
-                  <span className="md:hidden">Stock</span><span className="hidden md:inline">Excel de stock</span>
-                </button>
-              )}
-              {onExport && (
-                <button type="button" onClick={() => void exportExcel()} disabled={exporting} className={dialogPrimaryButton}>
-                  <Download className="h-4 w-4" />
-                  {exporting ? "Preparando..." : "Excel del establecimiento"}
-                </button>
-              )}
-            </div>
+            <GuidesReviewExcelMenu
+              up
+              label="Descargar Excel"
+              scope="de este establecimiento"
+              busy={exporting ? "review" : exportingStock ? "stock" : null}
+              disabled={{
+                ...(onExport ? {} : { review: "Sin permiso para exportar." }),
+                ...(!onExportStock ? { stock: "Sin permiso para exportar." } : noIci ? { stock: `Falta importar su ICI de ${monthLabel.toLowerCase()}: sin él no se sabe su stock.` } : {}),
+              }}
+              onChoose={(choice) => void (choice === "review" ? exportExcel() : exportStock())}
+              className="min-w-0 flex-1 md:ml-auto md:flex-none"
+            />
           )}
         </>
       )}

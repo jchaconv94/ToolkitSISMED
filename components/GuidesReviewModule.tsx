@@ -5,10 +5,10 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
-  Download,
   FileSpreadsheet,
   FolderOpen,
   Loader2,
+  ClipboardList,
   MoreHorizontal,
   Package,
   RefreshCw,
@@ -16,17 +16,17 @@ import {
   Upload,
   Warehouse,
 } from "lucide-react";
-import { saveAs } from "file-saver";
 import { toast } from "sonner";
 import { useAuth } from "../contexts/AuthContext";
 import { api } from "../services/api";
 import { formatNumber } from "../services/numberFormat";
 import { monthFull } from "../services/availabilityExport";
-import { GUIDE_STATE_ORDER, looksLikeWarehouse, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type GuideSummary, type ReviewSite, type StockLot } from "../services/guidesReview";
+import { GUIDE_STATE_ORDER, guideSummaries, looksLikeWarehouse, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type GuideSummary, type ReviewSite, type StockLot } from "../services/guidesReview";
 import { buildGuidesReviewWorkbook, guidesReviewFileName, siteCode, buildGuideReportWorkbook, guideReportFileName, buildStockWorkbook, stockFileName } from "../services/guidesReviewExport";
 import type { IciSource, SourceData, WarehouseSource } from "../services/guidesReviewLoad";
 import { applyNote, loadNotes, loadRecentNotes, noteKey, rememberNote, saveNotes, saveRecentNotes, suggestedNotes, type ReviewNotes } from "../services/guidesReviewNotes";
 import { loadSource, loadStockMonth } from "../services/guidesReviewClient";
+import { chooseSaveTarget, xlsxBlob } from "../services/saveFile";
 import {
   SOURCE_FILES,
   SOURCE_NAME,
@@ -57,6 +57,7 @@ import { stickyBarClass, useStickyBar } from "./ui/useStickyBar";
 import { useIsDesktop } from "./ui/useIsDesktop";
 import { GuideResultBar, GuideStateKpis, GuidesReviewDetail } from "./GuidesReviewDetail";
 import { GuidesReviewLines } from "./GuidesReviewLines";
+import { GuidesReviewExcelMenu } from "./GuidesReviewExcelMenu";
 
 /**
  * Revisión de guías (2026-10-28): lo que el almacén de la UNGET envió a cada establecimiento en
@@ -591,6 +592,9 @@ export const GuidesReviewModule: React.FC = () => {
 
   const exportExcel = async (only?: ReviewItem, list: ReviewItem[] = items) => {
     if (!warehouse || !month) return;
+    // Primero dónde guardar y con qué nombre (solo se puede pedir justo después del clic).
+    const target = await chooseSaveTarget(guidesReviewFileName(warehouseCode, month, only ? `${siteCode(only.site)} ${only.name}` : undefined));
+    if (!target) return;
     try {
       const workbook = buildGuidesReviewWorkbook({
         warehouseName,
@@ -603,11 +607,7 @@ export const GuidesReviewModule: React.FC = () => {
         only: only?.site.destination,
         notes,
       });
-      const buffer = await workbook.xlsx.writeBuffer();
-      saveAs(
-        new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
-        guidesReviewFileName(warehouseCode, month, only ? `${siteCode(only.site)} ${only.name}` : undefined),
-      );
+      await target.write(xlsxBlob(await workbook.xlsx.writeBuffer()));
     } catch (err) {
       console.error(err);
       toast.error("No se pudo preparar el Excel.");
@@ -620,6 +620,8 @@ export const GuidesReviewModule: React.FC = () => {
    */
   const exportGuides = async (item: ReviewItem, lines: GuideLine[], guides?: GuideSummary[]) => {
     if (!month) return;
+    const target = await chooseSaveTarget(guideReportFileName(warehouseCode, month, `${siteCode(item.site)} ${item.name}`, !guides));
+    if (!target) return;
     try {
       const workbook = buildGuideReportWorkbook({
         warehouseName,
@@ -632,11 +634,7 @@ export const GuidesReviewModule: React.FC = () => {
         guides,
         productName,
       });
-      const buffer = await workbook.xlsx.writeBuffer();
-      saveAs(
-        new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
-        guideReportFileName(warehouseCode, month, `${siteCode(item.site)} ${item.name}`, !guides),
-      );
+      await target.write(xlsxBlob(await workbook.xlsx.writeBuffer()));
     } catch (err) {
       console.error(err);
       toast.error("No se pudo preparar el Excel.");
@@ -649,65 +647,85 @@ export const GuidesReviewModule: React.FC = () => {
    */
   useEffect(() => stockByMonth.current.clear(), [iciData]);
 
-  /**
-   * El ICI del mes lote por lote: el último mes viene en lo leído (y en la copia de este equipo);
-   * otro mes se lee del TFORMDET al descargar, de la carpeta o de los archivos subidos. `null`:
-   * el TFORMDET no trae el saldo final; `"unavailable"`: no hay de dónde leerlo ahora.
-   */
-  const stockFor = async (m: string): Promise<StockLot[] | null | "unavailable"> => {
+  /** El ICI del mes lote por lote si ya está: lo leído (el último mes) o lo leído antes a pedido. */
+  const stockAtHand = (m: string): StockLot[] | null | undefined => {
     const kept = iciData?.ici.stock?.get(m);
     // Una copia guardada antes del 2026-12-01 trae el saldo sin los movimientos de cada lote.
     if (kept && !kept.some((l) => !l.moves)) return kept;
-    if (stockByMonth.current.has(m)) return stockByMonth.current.get(m)!;
-    let files: SourceFiles | null = null;
+    return stockByMonth.current.has(m) ? stockByMonth.current.get(m)! : undefined;
+  };
+
+  /**
+   * De dónde leer el TFORMDET para otro mes: la carpeta del ICI (con permiso) o los archivos
+   * subidos en esta visita. `null` si ahora no hay de dónde.
+   */
+  const iciTformdet = async (): Promise<(() => Promise<SourceFiles>) | null> => {
     const folder = ici?.folder ?? null;
     if (folder) {
       try {
-        if ((await folderPermission(folder, true)) === "granted") files = await filesFromFolder(folder, "ici");
+        if ((await folderPermission(folder, true)) !== "granted") return null;
       } catch {
-        files = null;
+        return null;
       }
-    } else files = iciUploads.current;
-    if (!files?.["TFORMDET.DBF"]) return "unavailable";
-    const lots = await loadStockMonth({ stockMonth: m, files });
-    stockByMonth.current.set(m, lots);
-    return lots;
+      return () => filesFromFolder(folder, "ici");
+    }
+    const files = iciUploads.current;
+    return files?.["TFORMDET.DBF"] ? async () => files : null;
   };
 
   /**
    * Stock de un establecimiento o de todos los de la lista (2026-12-01, pedido del usuario): lo
-   * que declaró en su ICI del mes elegido (solo ese mes), consolidado por producto y el ICI de
-   * cada lote.
+   * que declaró en su ICI del mes elegido (solo ese mes), consolidado por producto, el ICI de
+   * cada lote y las guías valorizadas del almacén. El último mes viene en lo leído; otro se lee
+   * del TFORMDET al descargar.
    */
   const exportStock = async (only?: ReviewItem, list: ReviewItem[] = items) => {
-    if (!month || !iciData) return;
-    try {
-      const lots = await stockFor(month);
-      if (lots === "unavailable") {
+    if (!month || !iciData || !warehouse) return;
+    // Antes de preguntar dónde guardar: ¿de dónde sale el mes?
+    let lots = stockAtHand(month);
+    let read: (() => Promise<SourceFiles>) | null = null;
+    if (lots === undefined) {
+      read = await iciTformdet();
+      if (!read) {
         toast.error(ici?.folder
           ? `Para el stock de ${monthLabel.toLowerCase()} hay que leer el SISMED del ICI y su carpeta no responde ahora. Este equipo solo guarda el último mes.`
           : `Para el stock de ${monthLabel.toLowerCase()} hay que subir otra vez el TFORMDET del SISMED del ICI (Cambiar las carpetas). Este equipo solo guarda el último mes.`);
         return;
       }
+    }
+    if (lots === null) {
+      toast.error("El TFORMDET de este SISMED no trae el saldo final de los lotes (STOCK_FIN).");
+      return;
+    }
+    const target = await chooseSaveTarget(stockFileName(warehouseCode, month, only ? `${only.site.destination} ${only.name}` : undefined));
+    if (!target) return;
+    try {
+      if (lots === undefined) {
+        lots = await loadStockMonth({ stockMonth: month, files: await read!() });
+        stockByMonth.current.set(month, lots);
+      }
       if (!lots) {
         toast.error("El TFORMDET de este SISMED no trae el saldo final de los lotes (STOCK_FIN).");
         return;
       }
+      const monthGuides = warehouse.data.warehouse.lines.filter((l) => l.month === month);
       const destinations = new Set(items.map((i) => i.site.destination));
       const workbook = buildStockWorkbook({
         warehouseName,
         warehouseCode,
         monthLabel,
         generatedAt: new Date(),
-        sites: (only ? [only] : list).map(({ site, name, microred }) => ({ code: site.destination, name, microred, lots: siteStock(lots, site, destinations) })),
+        sites: (only ? [only] : list).map(({ site, name, microred }) => ({
+          code: site.destination,
+          name,
+          microred,
+          lots: siteStock(lots!, site, destinations),
+          guides: guideSummaries(monthGuides.filter((l) => l.destination === site.destination)),
+        })),
         productName,
         pharmacyName: (code) => registry.get(code)?.name || places?.get(code)?.name || "",
       });
-      const buffer = await workbook.xlsx.writeBuffer();
-      saveAs(
-        new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
-        stockFileName(warehouseCode, month, only ? `${only.site.destination} ${only.name}` : undefined),
-      );
+      await target.write(xlsxBlob(await workbook.xlsx.writeBuffer()));
     } catch (err) {
       console.error(err);
       toast.error((err as Error)?.message && !(err instanceof TypeError) ? (err as Error).message : "No se pudo preparar el Excel.");
@@ -1247,9 +1265,14 @@ const ReviewResults: React.FC<{
         <div className="flex items-center gap-2">
           <CustomSelect size="md" prefix="Mes" value={month} onChange={onMonth} options={months.map((m) => ({ value: m, label: monthText(m) }))} containerClassName="min-w-0 flex-1 md:w-56 md:flex-none" />
           {canExport && (
-            <button type="button" onClick={() => void runExport()} disabled={busy === "export" || !sorted.length} className="hidden h-10 shrink-0 items-center gap-2 rounded-xl bg-teal-600 px-4 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50 md:flex">
-              {busy === "export" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />} Excel
-            </button>
+            <GuidesReviewExcelMenu
+              label="Excel"
+              scope={`de los ${formatNumber(sorted.length)} de la lista`}
+              busy={busy === "export" ? "review" : busy === "stock" ? "stock" : null}
+              disabled={sorted.length ? {} : { review: "No hay establecimientos en la lista.", stock: "No hay establecimientos en la lista." }}
+              onChoose={(choice) => void (choice === "review" ? runExport() : runStock())}
+              className="hidden shrink-0 md:block"
+            />
           )}
           <div className="relative">
             <button
@@ -1265,11 +1288,6 @@ const ReviewResults: React.FC<{
               <>
                 <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
                 <div className="absolute right-0 z-30 mt-1 w-64 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
-                  {canExport && (
-                    <button type="button" disabled={busy !== null || !sorted.length} onClick={() => { setMenuOpen(false); void runStock(); }} className={ACTION_CLASS}>
-                      <Package className="h-4 w-4 text-teal-600" /> Excel de stock (los de la lista)
-                    </button>
-                  )}
                   {canReread && (
                     <button type="button" disabled={busy !== null} onClick={() => { setMenuOpen(false); void runReread(); }} className={ACTION_CLASS}>
                       <RefreshCw className="h-4 w-4 text-teal-600" /> Volver a leer el SISMED
@@ -1474,12 +1492,20 @@ const ReviewResults: React.FC<{
         <div className="space-y-1">
           {canExport && (
             <button type="button" disabled={busy !== null || !sorted.length} onClick={() => { setActionsOpen(false); void runExport(); }} className={ACTION_CLASS}>
-              <Download className="h-5 w-5 text-teal-600" /> Descargar Excel
+              <ClipboardList className="h-5 w-5 shrink-0 text-teal-600" />
+              <span className="min-w-0">
+                <span className="block">Excel: Revisión de guías</span>
+                <span className="block text-[12px] font-normal text-slate-500">Lo enviado frente a lo ingresado: productos, lotes y guías.</span>
+              </span>
             </button>
           )}
           {canExport && (
             <button type="button" disabled={busy !== null || !sorted.length} onClick={() => { setActionsOpen(false); void runStock(); }} className={ACTION_CLASS}>
-              <Package className="h-5 w-5 text-teal-600" /> Excel de stock (los de la lista)
+              <Package className="h-5 w-5 shrink-0 text-teal-600" />
+              <span className="min-w-0">
+                <span className="block">Excel: Stock e ICI del mes</span>
+                <span className="block text-[12px] font-normal text-slate-500">Stock por producto, el ICI de cada lote y las guías valorizadas.</span>
+              </span>
             </button>
           )}
           {canReread && (

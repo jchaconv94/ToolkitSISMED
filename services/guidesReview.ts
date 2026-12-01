@@ -279,6 +279,42 @@ export interface GuideSummary {
   total: number | null;
 }
 
+/**
+ * De qué es una guía según su referencia (`MOVREFE`), que el almacén escribe a mano: la misma
+ * regla que el Toolkit de escritorio (`reference_group` de `toolskit/ici_excel.py`). Reconoce la
+ * palabra mal escrita («ESTRAGIA : REGULARIZACION», «ESTRATEJIA») e «INTERVENCIÓN»; si dice
+ * estrategia y SISMED, va a estrategia.
+ */
+export const REFERENCE_GROUPS = ["SISMED", "ESTRATEGIA", "TRANSFERENCIAS"] as const;
+export const OTHER_REFERENCES = "OTRAS REFERENCIAS";
+export type ReferenceGroup = (typeof REFERENCE_GROUPS)[number] | typeof OTHER_REFERENCES;
+
+/** Coincidencia entre dos palabras como `difflib.SequenceMatcher.ratio` de Python (2·M / total). */
+export const similarity = (a: string, b: string): number => {
+  const matched = (x: string, y: string): number => {
+    let best = 0, bi = 0, bj = 0;
+    for (let i = 0; i < x.length; i++) {
+      for (let j = 0; j < y.length; j++) {
+        let k = 0;
+        while (i + k < x.length && j + k < y.length && x[i + k] === y[j + k]) k++;
+        if (k > best) { best = k; bi = i; bj = j; }
+      }
+    }
+    return best ? best + matched(x.slice(0, bi), y.slice(0, bj)) + matched(x.slice(bi + best), y.slice(bj + best)) : 0;
+  };
+  return a.length + b.length ? (2 * matched(a, b)) / (a.length + b.length) : 0;
+};
+
+export const referenceGroup = (reference: string): ReferenceGroup => {
+  const plain = reference.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  const words = plain.match(/[A-Z]+/g) ?? [];
+  const looks = (word: string, target: string) => similarity(word, target) >= 0.75;
+  if (words.some((w) => w.startsWith("ESTRA") || w.startsWith("INTERV") || looks(w, "ESTRATEGIA"))) return "ESTRATEGIA";
+  if (plain.includes("SISMED") || words.some((w) => looks(w, "SISMED"))) return "SISMED";
+  if (words.some((w) => w.startsWith("TRANSF") || looks(w, "TRANSFERENCIA"))) return "TRANSFERENCIAS";
+  return OTHER_REFERENCES;
+};
+
 /** Las guías de unas líneas, cada una con su fecha, referencia, productos y valor. */
 export const guideSummaries = (lines: GuideLine[]): GuideSummary[] => {
   const byGuide = new Map<string, { first: GuideLine; products: Set<string>; lines: number; total: number | null }>();

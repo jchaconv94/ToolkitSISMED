@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openDbf } from "./dbfFile";
 import { buildDbf, type DbfFieldSpec } from "./dbfTestUtils";
-import { STOCK_MONTHS, readIci, siteStock, stockByProduct, stockOwner, type StockLot } from "./guidesReview";
+import { STOCK_MONTHS, readIci, referenceGroup, similarity, siteStock, stockByProduct, stockOwner, type GuideSummary, type StockLot } from "./guidesReview";
 import { buildStockWorkbook, stockFileName } from "./guidesReviewExport";
 import { loadIciStock } from "./guidesReviewLoad";
 
@@ -114,7 +114,7 @@ describe("Revisión de guías: Excel de stock", () => {
       lot("06516", "11302", "L3", 5, { moves: { SALDO: 5 } }),
       lot("06516", "11302", "L4", 0, { moves: { SALDO: 8, DISTRI: 8, TOTAL: 8 } }),
     ] }] });
-    expect(workbook.worksheets.map((s) => s.name)).toEqual(["Consolidado", "Detallado"]);
+    expect(workbook.worksheets.map((s) => s.name)).toEqual(["Consolidado", "Detallado", "Guías valorizadas"]);
     const consolidated = workbook.getWorksheet("Consolidado")!;
     expect(values(consolidated, 1)).toEqual(["Código SISMED", "Descripción", "Stock actual"]);
     expect(values(consolidated, 2)).toEqual(["11302", "IBUPROFENO 400 mg TAB", 5]);
@@ -140,7 +140,7 @@ describe("Revisión de guías: Excel de stock", () => {
       { code: "06502", name: "Hospital II-E Bellavista", microred: "Bellavista", lots: [lot("06502F01", "19421", "A", 10), lot("06502F02", "19421", "B", 4)] },
       { code: "06519", name: "C.S. Nuevo Lima", microred: "Bellavista", lots: null },
     ] });
-    expect(workbook.worksheets.map((s) => s.name)).toEqual(["Consolidado", "Detallado", "Sin ICI del mes"]);
+    expect(workbook.worksheets.map((s) => s.name)).toEqual(["Consolidado", "Detallado", "Guías valorizadas", "Sin ICI del mes"]);
     expect(values(workbook.getWorksheet("Consolidado")!, 2)).toEqual(["06502", "Hospital II-E Bellavista", "Bellavista", "19421", "PARACETAMOL 500 mg TAB", 14]);
     const detail = workbook.getWorksheet("Detallado")!;
     expect(values(detail, 1).slice(0, 5)).toEqual(["Código EESS", "Establecimiento", "Microred", "Cód. farmacia", "Farmacia"]);
@@ -152,5 +152,76 @@ describe("Revisión de guías: Excel de stock", () => {
   it("nombra el archivo como el de la revisión, sin tildes", () => {
     expect(stockFileName("030S05", "202611")).toBe("Stock_030S05_2026-11.xlsx");
     expect(stockFileName("030S05", "202611", "06516 P.S. La Libertad")).toBe("Stock_030S05_2026-11_06516_P_S_La_Libertad.xlsx");
+  });
+});
+
+describe("Revisión de guías: de qué es cada guía, por su referencia", () => {
+  // Los mismos casos que el Toolkit de escritorio (`tests/test_ici.py`).
+  it.each([
+    ["sismed", "SISMED"],
+    ["Estrategia sanitaria TBC", "ESTRATEGIA"],
+    ["ESTRAGIA : REGULARIZACION", "ESTRATEGIA"],
+    ["ESTRATEJIA", "ESTRATEGIA"],
+    ["PRODUCTO RECUPERADO", "OTRAS REFERENCIAS"],
+    ["INTERVENCION SANITARIA", "ESTRATEGIA"],
+    ["Transf. Hosp. Tarapoto", "TRANSFERENCIAS"],
+    ["", "OTRAS REFERENCIAS"],
+    ["SISMED - ESTRATEGIA", "ESTRATEGIA"],
+    ["Intervención sanitaria", "ESTRATEGIA"],
+  ])("«%s» → %s", (reference, group) => {
+    expect(referenceGroup(reference)).toBe(group);
+  });
+
+  it("la coincidencia entre palabras es la de difflib", () => {
+    expect(similarity("ESTRATEJIA", "ESTRATEGIA")).toBeCloseTo(0.9);
+    expect(similarity("SISMET", "SISMED")).toBeCloseTo(5 / 6);
+    expect(similarity("ABC", "XYZ")).toBe(0);
+  });
+});
+
+describe("Revisión de guías: hoja de guías valorizadas", () => {
+  const productName = (code: string) => code;
+  const base = { warehouseName: "ALM. ANEXO BELLAVISTA", warehouseCode: "030S05", monthLabel: "Noviembre 2026", generatedAt: new Date(2026, 11, 1), productName };
+  const guide = (number: string, reference: string, total: number | null, date = "2026-11-10"): GuideSummary => ({ guide: number, date, reference, products: 3, lines: 4, total });
+  const values = (sheet: { getRow: (n: number) => { values: unknown } }, row: number) => (sheet.getRow(row).values as unknown[]).slice(1);
+
+  it("primero SISMED, luego Estrategia y Transferencias, con el total de cada una y el general", () => {
+    const workbook = buildStockWorkbook({ ...base, sites: [{ code: "06516", name: "P.S. La Libertad", microred: "Bellavista", lots: [], guides: [
+      guide("0001601", "TRANSF. DEL P.S. CUZCO", 50),
+      guide("0001602", "ESTRATEGIA", 120.5),
+      guide("0001603", "SISMED", 300),
+      guide("0001604", "SISMED", 99.5, "2026-11-20"),
+    ] }] });
+    const sheet = workbook.getWorksheet("Guías valorizadas")!;
+    expect(values(sheet, 1)).toEqual(["Tipo", "Mes emitido", "Fecha", "N° de guía", "Referencia", "Productos", "Monto (S/)"]);
+    expect([2, 3, 4, 5].map((r) => [values(sheet, r)[0], values(sheet, r)[3], values(sheet, r)[6]])).toEqual([
+      ["SISMED", "0001603", 300],
+      ["SISMED", "0001604", 99.5],
+      ["Estrategia", "0001602", 120.5],
+      ["Transferencias", "0001601", 50],
+    ]);
+    expect(values(sheet, 2)[1]).toBe("Noviembre 2026");
+    // Una fila en blanco y los totales: la etiqueta junto al monto.
+    const totals = [7, 8, 9, 10].map((r) => values(sheet, r).slice(5));
+    expect(totals).toEqual([
+      ["Total SISMED (2 guías)", 399.5],
+      ["Total Estrategia (1 guía)", 120.5],
+      ["Total Transferencias (1 guía)", 50],
+      ["Total general (4 guías)", 570],
+    ]);
+  });
+
+  it("con todos: el establecimiento en cada guía, y sin grupos vacíos", () => {
+    const workbook = buildStockWorkbook({ ...base, sites: [
+      { code: "06516", name: "P.S. La Libertad", microred: "Bellavista", lots: [], guides: [guide("0001603", "SISMED", 300)] },
+      { code: "06519", name: "C.S. Nuevo Lima", microred: "Bellavista", lots: null, guides: [guide("0001610", "sismed", 10)] },
+    ] });
+    const sheet = workbook.getWorksheet("Guías valorizadas")!;
+    expect(values(sheet, 1).slice(0, 3)).toEqual(["Tipo", "Código EESS", "Establecimiento"]);
+    // Por nombre del establecimiento dentro de cada tipo.
+    expect(values(sheet, 2).slice(0, 3)).toEqual(["SISMED", "06519", "C.S. Nuevo Lima"]);
+    expect(values(sheet, 3).slice(0, 3)).toEqual(["SISMED", "06516", "P.S. La Libertad"]);
+    expect(values(sheet, 5).slice(-2)).toEqual(["Total SISMED (2 guías)", 310]);
+    expect(values(sheet, 6).slice(-2)).toEqual(["Total general (2 guías)", 310]);
   });
 });
