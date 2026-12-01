@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ArrowRight, ChevronDown, Boxes, Building2, CalendarClock, ChevronRight, ListChecks, PackageX, Download, RotateCcw, Repeat2, Store, TrendingUp, Warehouse, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, ChevronDown, Boxes, Building2, CalendarClock, ChevronRight, ListChecks, MoreHorizontal, PackageX, Download, RotateCcw, Repeat2, Store, TrendingUp, Warehouse, X } from "lucide-react";
 import { StockStatus } from "../types";
 import type { DmeLevel } from "../services/stockStatus";
 import { formatOneDecimal } from "../services/stockStatus";
@@ -18,7 +18,7 @@ import {
   EXPIRY_BUCKETS, EXPIRY_BUCKET_LABEL, isSeparateSite, pharmacyKind, XYZ_LABEL, abcXyzReport, consumptionReport, lotRiskOf, lotRiskReport, overstockAtRisk, overstockReport, planUsage, productGapReport, redistributionPlan, siteGapReport, warehouseReport,
   type AbcProduct, type ClassifiedItem, type LotRiskRow, type OverstockRow, type PeakRow, type PlanRow, type PlanSource, type ProductGap, type SiteGapRow, type WarehouseRow,
 } from "../services/availabilityInsights";
-import { EmptyState, KpiCard, KpiStrip, SortButton, TableSearch, ariaSort, filterInputClass, useTableSort, type Tone } from "./ui/kit";
+import { EmptyState, KpiCard, KpiStrip, MobileFilterButton, SheetGroupTitle, SheetOption, SortButton, TableSearch, ariaSort, filterInputClass, useTableSort, type Tone } from "./ui/kit";
 import { TablePagination, usePageSize } from "./ui/TablePagination";
 import { LoadMoreSentinel, useIncrementalCount } from "./ui/IncrementalList";
 import { useIsDesktop } from "./ui/useIsDesktop";
@@ -125,7 +125,8 @@ export const CodeChip: React.FC<{ code: string }> = ({ code }) => (
   <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-500">{code}</span>
 );
 const PctBar: React.FC<{ pct: number; color: string; text?: string; width?: string }> = ({ pct, color, text, width = "w-20" }) => (
-  <div className="inline-flex items-center gap-2 align-middle">
+  // Con `flex-1` (tarjetas del celular) ocupa todo el ancho: en un `inline-flex` la barra quedaba en cero.
+  <div className={width === "flex-1" ? "flex w-full items-center gap-2" : "inline-flex items-center gap-2 align-middle"}>
     <div className={`h-1.5 ${width} overflow-hidden rounded-full bg-slate-100`}><div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, pct))}%`, background: color }} /></div>
     <span className="w-14 text-right font-mono text-[13px] font-bold text-slate-800">{text ?? pctText(pct)}</span>
   </div>
@@ -299,7 +300,7 @@ const downloadTableExcel = async <T,>(spec: ExcelSpec<T>, rows: T[]) => {
 const TEXT_COLUMNS = new Set(["description", "name", "microred", "from", "to", "site"]);
 const alignOf = (key: string): HeadAlign => (TEXT_COLUMNS.has(key) ? "left" : "center");
 
-export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card, onRowClick, itemLabel, searchOf, placeholder, toolbar, minWidth = 900, subRows, subLabel = "subregistros", anchorRef, excel }: {
+export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card, onRowClick, itemLabel, searchOf, placeholder, toolbar, minWidth = 900, subRows, subLabel = "subregistros", anchorRef, excel, mobileFilters }: {
   title?: string;
   info?: React.ReactNode;
   /** Lo que va antes del buscador en la barra (por ejemplo, pestañas que cambian la tabla). */
@@ -323,8 +324,16 @@ export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card,
   anchorRef?: React.RefObject<HTMLElement | null>;
   /** Botón «Excel»: descarga lo que muestra la tabla (pedido del usuario: un Excel por pestaña). */
   excel?: ExcelSpec<T>;
+  /**
+   * En el celular, la barra queda en buscador + Filtros + ⋯ (el patrón aprobado): `toolbar` no
+   * se muestra, sus filtros van en el panel inferior y el Excel en el ⋯. En escritorio no cambia.
+   */
+  mobileFilters?: { active: boolean; content: (close: () => void) => React.ReactNode };
 }) {
   const isDesktop = useIsDesktop();
+  const compactBar = !isDesktop && !!mobileFilters;
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [openRows, setOpenRows] = useState<Set<string>>(() => new Set());
   const toggleRow = (key: string) => setOpenRows((cur) => { const next = new Set(cur); if (next.has(key)) next.delete(key); else next.add(key); return next; });
   const [search, setSearch] = useState("");
@@ -413,15 +422,43 @@ export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card,
           </div>
         )}
         {lead}
-        {searchOf && <TableSearch value={search} onChange={setSearch} placeholder={placeholder || "Buscar…"} className="md:min-w-[280px]" />}
-        {toolbar}
-        {excel && (
+        {compactBar ? (
+          <div className="flex items-center gap-2">
+            {searchOf && <TableSearch value={search} onChange={setSearch} placeholder={placeholder || "Buscar…"} />}
+            <MobileFilterButton onClick={() => setFiltersOpen(true)} active={mobileFilters!.active} className="" />
+            {excel && (
+              <button type="button" onClick={() => setActionsOpen(true)} aria-label="Acciones de la tabla" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600">
+                <MoreHorizontal className="h-5 w-5" />
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {searchOf && <TableSearch value={search} onChange={setSearch} placeholder={placeholder || "Buscar…"} className="md:min-w-[280px]" />}
+            {toolbar}
+          </>
+        )}
+        {excel && !compactBar && (
           <button type="button" onClick={() => downloadTableExcel(excel, sorted)} disabled={!sorted.length} title="Descargar en Excel lo que muestra la tabla" className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
             <Download className="h-4 w-4 text-teal-700" />Excel
           </button>
         )}
         <span className="text-[12px] font-semibold text-slate-400 md:ml-auto">{formatNumber(sorted.length)} {itemLabel}</span>
       </div>
+      {compactBar && (
+        <>
+          <BottomSheet open={filtersOpen} title="Filtros" onClose={() => setFiltersOpen(false)}>
+            {mobileFilters!.content(() => setFiltersOpen(false))}
+          </BottomSheet>
+          {excel && (
+            <BottomSheet open={actionsOpen} title="Acciones de la tabla" onClose={() => setActionsOpen(false)}>
+              <button type="button" disabled={!sorted.length} onClick={() => { setActionsOpen(false); downloadTableExcel(excel, sorted); }} className="flex h-12 w-full items-center gap-3 rounded-xl border border-slate-200 px-4 text-sm font-bold text-slate-700 disabled:opacity-50">
+                <Download className="h-4 w-4 text-teal-700" /> Descargar Excel
+              </button>
+            </BottomSheet>
+          )}
+        </>
+      )}
       {sorted.length === 0 ? (
         <div className="p-6"><EmptyState title="Sin resultados" description="Ningún registro coincide con la búsqueda o los filtros." /></div>
       ) : isDesktop ? (
@@ -753,6 +790,39 @@ export const EstablishmentsReport: React.FC<{
       options={[{ value: "ALL", label: "Todos los niveles" }, ...LEVELS.map((l) => ({ value: l, label: `Nivel ${DME_LEVEL_LABEL[l].toLowerCase()}`, count: view === "eess" ? levelCounts[l] : undefined }))]}
     />
   );
+  // En el celular: buscador + Filtros + ⋯ (pedido del usuario del 2026-12-01). La vista, el nivel
+  // y la microred van en el panel de Filtros; en escritorio siguen en la barra.
+  const filtersActive = view === "mr" || level !== "ALL" || (view === "eess" && microred !== "ALL");
+  const mobileFilters = {
+    active: filtersActive,
+    content: (close: () => void) => (
+      <>
+        <SheetGroupTitle first>Ver</SheetGroupTitle>
+        <div className="space-y-1">
+          <SheetOption active={view === "eess"} label="Establecimientos" count={report.establishments.length} onClick={() => { onView("eess"); close(); }} />
+          <SheetOption active={view === "mr"} label="Microredes" count={report.microredes.length} onClick={() => { onView("mr"); close(); }} />
+        </div>
+        <SheetGroupTitle>Nivel</SheetGroupTitle>
+        <div className="space-y-1">
+          <SheetOption active={level === "ALL"} label="Todos los niveles" onClick={() => { onLevel("ALL"); close(); }} />
+          {LEVELS.map((l) => (
+            <SheetOption key={l} active={level === l} label={`Nivel ${DME_LEVEL_LABEL[l].toLowerCase()}`} count={view === "eess" ? levelCounts[l] : undefined} onClick={() => { onLevel(l); close(); }} />
+          ))}
+        </div>
+        {view === "eess" && microreds.length > 1 && (
+          <>
+            <SheetGroupTitle>Microred</SheetGroupTitle>
+            <div className="space-y-1">
+              <SheetOption active={microred === "ALL"} label="Todas las microredes" onClick={() => { onMicrored("ALL"); close(); }} />
+              {microreds.map((m) => (
+                <SheetOption key={m} active={microred === m} label={m} count={report.establishments.filter((e) => e.microred === m).length} onClick={() => { onMicrored(m); close(); }} />
+              ))}
+            </div>
+          </>
+        )}
+      </>
+    ),
+  };
   const eessColumns: Column<EstablishmentSummary>[] = [
     { key: "name", label: "Establecimiento", sort: (r) => r.name, render: (r) => {
       // El tipo y las farmacias van debajo del nombre, como el producto en ProductCell:
@@ -817,6 +887,7 @@ export const EstablishmentsReport: React.FC<{
       searchOf={(r) => `${r.code} ${r.name} ${r.microred}`}
       placeholder="Buscar establecimiento…"
       onRowClick={(r) => ctx.openEstablishment(r.code)}
+      mobileFilters={mobileFilters}
       toolbar={
         <>
           {switcher}
@@ -836,7 +907,7 @@ export const EstablishmentsReport: React.FC<{
           <p className="flex items-center gap-1.5 text-[12px] text-slate-500">{e.code} · {e.microred}<KindChip kind={pharmacyKind(e.code, ctx.facilityType(e.code))} /></p>
           <div className="mt-2"><PctBar pct={e.pct} color={LEVEL_COLOR[e.level]} width="flex-1" /></div>
           <StackBar parts={statusParts(e)} className="mt-2 h-2 w-full" />
-          <p className="mt-1.5 text-[11.5px] text-slate-500"><b className="text-red-600">{e.desabastecido}</b> desabastecidos · {e.substock} en substock · {e.total} ítems</p>
+          <p className="mt-1.5 text-[11.5px] text-slate-500"><b className="text-red-600">{e.desabastecido}</b> {e.desabastecido === 1 ? "desabastecido" : "desabastecidos"} · {e.substock} en substock · {e.total} ítems</p>
         </>
       )}
     />
@@ -853,6 +924,7 @@ export const EstablishmentsReport: React.FC<{
       searchOf={(r) => r.microred}
       placeholder="Buscar microred…"
       onRowClick={(r) => { onMicrored(r.microred); onView("eess"); }}
+      mobileFilters={mobileFilters}
       toolbar={<>{switcher}{levelPills}</>}
       card={(m) => (
         <>
