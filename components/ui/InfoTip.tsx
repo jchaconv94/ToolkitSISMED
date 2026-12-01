@@ -25,11 +25,13 @@ export const InfoTip: React.FC<{
   const pop = useRef<HTMLSpanElement>(null);
   const WIDTH = 340;
   const leaveTimer = useRef<number | undefined>(undefined);
+  // Solo con mouse: en una tableta el toque simula «pasar por encima» y luego el clic lo
+  // cerraba de inmediato (auditoría de la tableta, 2026-12-01).
   const hoverProps = hover && isDesktop
     ? {
-        onMouseEnter: () => { window.clearTimeout(leaveTimer.current); setOpen(true); },
+        onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType !== "mouse") return; window.clearTimeout(leaveTimer.current); setOpen(true); },
         // Un respiro para pasar del ícono al recuadro sin que se cierre.
-        onMouseLeave: () => { leaveTimer.current = window.setTimeout(() => setOpen(false), 150); },
+        onPointerLeave: (e: React.PointerEvent) => { if (e.pointerType !== "mouse") return; leaveTimer.current = window.setTimeout(() => setOpen(false), 150); },
       }
     : {};
   const place = () => {

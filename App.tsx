@@ -195,6 +195,14 @@ const AuthenticatedApp: React.FC = () => {
     
     const wasSidebarCollapsedRef = React.useRef(true);
 
+    // En una tableta (menos de 1024 px) el menú abierto flota sobre el contenido en vez de
+    // empujarlo (a 768 px dejaba unos 500 px y se cortaba todo; auditoría de la tableta,
+    // 2026-12-01): se cierra al elegir una herramienta o al tocar afuera.
+    const sidebarFloats = () => window.matchMedia('(min-width: 768px) and (max-width: 1023.98px)').matches;
+    useEffect(() => {
+        if (sidebarFloats()) setIsSidebarCollapsed(true);
+    }, [currentView]);
+
     // Welcome Modal State
 
     // Listen for advanced filters toggled event to collapse/restore sidebar menu
@@ -278,7 +286,8 @@ const AuthenticatedApp: React.FC = () => {
     return (
         <ModuleHeaderProvider value={setModuleHeader}>
         <div className="flex h-[100dvh] bg-gray-50/50 overflow-hidden">
-            <div className="hidden shrink-0 md:flex">
+            {/* Por debajo de lg el hueco queda del ancho del menú cerrado y el abierto se monta encima. */}
+            <div className="hidden shrink-0 md:flex md:w-[76px] lg:w-auto">
                 <Sidebar 
                     currentView={currentView}
                     setCurrentView={setCurrentView}
@@ -286,6 +295,9 @@ const AuthenticatedApp: React.FC = () => {
                     hasPermission={hasPermission}
                 />
             </div>
+            {!isSidebarCollapsed && (
+                <div aria-hidden="true" onClick={() => setIsSidebarCollapsed(true)} className="fixed inset-0 z-[100001] hidden bg-slate-900/30 md:block lg:hidden" />
+            )}
 
             <div className="flex-1 flex flex-col h-[100dvh] overflow-hidden relative">
                 {/* Cabecera: miga de pan, acciones del módulo y el usuario */}
@@ -354,17 +366,18 @@ const AuthenticatedApp: React.FC = () => {
                             <h2 className="line-clamp-2 text-[15px] font-black leading-tight text-slate-900 sm:line-clamp-none sm:truncate sm:text-[18px]">{headerTitle}</h2>
                         )}
                     </div>
-                    <div className="mx-4 hidden min-w-0 flex-1 justify-center md:flex">
+                    {/* En la tableta (md a lg) el buscador es el ícono, como en el teléfono: el campo quedaba en un muñón. */}
+                    <div className="mx-4 hidden min-w-0 flex-1 justify-center lg:flex">
                         <ToolSearchTrigger onOpen={abrirBuscador} className="w-full max-w-[420px]" />
                     </div>
-                    <div className="ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-3">
+                    <div className="ml-auto flex shrink-0 items-center gap-1.5 md:gap-3 lg:ml-0">
                         <div id={MODULE_HEADER_SLOT_ID} className="flex shrink-0 items-center gap-2 empty:hidden" />
                         <button
                                 type="button"
                                 onClick={abrirBuscador}
                                 aria-label="Buscar herramienta"
                                 title="Buscar herramienta"
-                                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 md:hidden"
+                                className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 lg:hidden"
                             >
                                 <Search className="h-5 w-5" />
                             </button>

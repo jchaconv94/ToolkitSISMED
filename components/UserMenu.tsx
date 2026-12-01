@@ -132,16 +132,17 @@ export const UserMenu: React.FC<UserMenuProps> = ({ user, onOpenProfile, onLogou
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Menú de ${fullName}`}
-        className={`flex items-center gap-2.5 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 md:border md:py-1 md:pl-1 md:pr-3 ${
-          open ? "md:border-teal-200 md:bg-teal-50/60" : "md:border-slate-200 md:bg-white md:hover:border-slate-300 md:hover:bg-slate-50"
+        className={`flex items-center gap-2.5 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 lg:border lg:py-1 lg:pl-1 lg:pr-3 ${
+          open ? "lg:border-teal-200 lg:bg-teal-50/60" : "lg:border-slate-200 lg:bg-white lg:hover:border-slate-300 lg:hover:bg-slate-50"
         }`}
       >
         <UserAvatar user={user} />
-        <span className="hidden min-w-0 text-left leading-tight md:block">
+        {/* Nombre y rol desde lg: en la tableta ocupaban la cabecera y el título se cortaba. */}
+        <span className="hidden min-w-0 text-left leading-tight lg:block">
           <span className="block max-w-[180px] truncate text-[13px] font-bold text-slate-800">{fullName}</span>
           <span className="block max-w-[180px] truncate text-[11px] font-medium text-slate-500">{roleLabel}</span>
         </span>
-        <ChevronDown className={`hidden h-4 w-4 shrink-0 text-slate-400 transition-transform md:block ${open ? "rotate-180" : ""}`} />
+        <ChevronDown className={`hidden h-4 w-4 shrink-0 text-slate-400 transition-transform lg:block ${open ? "rotate-180" : ""}`} />
       </button>
 
       {open && (
