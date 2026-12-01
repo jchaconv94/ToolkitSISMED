@@ -97,9 +97,9 @@ export interface IciData {
   /** Ingreso + reingreso por mes, código y producto|lote (solo lo distinto de cero). */
   received: Map<string, Map<string, Map<string, number>>>;
   /**
-   * Cada lote del ICI de los últimos `STOCK_MONTHS` meses, con sus movimientos y su saldo, para
-   * el Excel de stock (2026-12-01, pedido del usuario). Falta en lo leído antes de ese día (una
-   * copia guardada) o si el TFORMDET no trae `STOCK_FIN`.
+   * Cada lote del ICI del último mes (`STOCK_MONTHS`), con sus movimientos y su saldo, para el
+   * Excel de stock (2026-12-01, pedido del usuario); otro mes se lee al descargar. Falta en lo
+   * leído antes de ese día (una copia guardada) o si el TFORMDET no trae `STOCK_FIN`.
    */
   stock?: Map<string, StockLot[]>;
 }
@@ -353,11 +353,13 @@ export const detailSummary = (tmovim: DbfTable, tmovimdet: DbfTable) => {
 };
 
 /**
- * Meses del ICI que se guardan lote por lote para el Excel de stock: con todas sus columnas, un
- * año del TFORMDET de una UNGET (~16 000 lotes por mes) pesaría unos 100 MB en la copia de este
- * equipo. Se revisan los meses recientes.
+ * Meses del ICI que se guardan lote por lote al leer el SISMED, para el Excel de stock: el último
+ * (el que se revisa casi siempre), así sale aunque la carpeta no responda. Otro mes se lee del
+ * TFORMDET al descargar (`loadIciStock`): con todas sus columnas, un año de una UNGET (~16 000
+ * lotes por mes) pesaría unos 100 MB en la copia de este equipo. El Excel trae siempre solo el
+ * mes elegido (pedido del usuario del 2026-12-01).
  */
-export const STOCK_MONTHS = 3;
+export const STOCK_MONTHS = 1;
 
 /** «AAAA-MM-DD» de un vencimiento: fecha del DBF, o texto «dd/mm/aaaa». */
 const isoDate = (value: unknown) => {

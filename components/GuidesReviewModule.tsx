@@ -22,11 +22,11 @@ import { useAuth } from "../contexts/AuthContext";
 import { api } from "../services/api";
 import { formatNumber } from "../services/numberFormat";
 import { monthFull } from "../services/availabilityExport";
-import { GUIDE_STATE_ORDER, STOCK_MONTHS, looksLikeWarehouse, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type GuideSummary, type ReviewSite } from "../services/guidesReview";
+import { GUIDE_STATE_ORDER, looksLikeWarehouse, reviewGuides, reviewMonths, siteStock, type GuideLine, type GuideState, type GuideSummary, type ReviewSite, type StockLot } from "../services/guidesReview";
 import { buildGuidesReviewWorkbook, guidesReviewFileName, siteCode, buildGuideReportWorkbook, guideReportFileName, buildStockWorkbook, stockFileName } from "../services/guidesReviewExport";
 import type { IciSource, SourceData, WarehouseSource } from "../services/guidesReviewLoad";
 import { applyNote, loadNotes, loadRecentNotes, noteKey, rememberNote, saveNotes, saveRecentNotes, suggestedNotes, type ReviewNotes } from "../services/guidesReviewNotes";
-import { loadSource } from "../services/guidesReviewClient";
+import { loadSource, loadStockMonth } from "../services/guidesReviewClient";
 import {
   SOURCE_FILES,
   SOURCE_NAME,
@@ -216,6 +216,10 @@ export const GuidesReviewModule: React.FC = () => {
   const folders = useRef<Record<SourceKind, FolderHandle | null>>({ warehouse: null, ici: null });
   /** Lo último de cada fuente, para leerlo dentro de las lecturas sin esperar a que se pinte. */
   const latest = useRef<{ warehouse: Loaded<WarehouseSource> | null; ici: Loaded<IciSource> | null }>({ warehouse: null, ici: null });
+  /** Archivos del ICI subidos a mano en esta visita (para leer el stock de otro mes). */
+  const iciUploads = useRef<SourceFiles | null>(null);
+  /** ICI de cada mes ya leído lote por lote para el Excel de stock (se olvida al releer el ICI). */
+  const stockByMonth = useRef(new Map<string, StockLot[] | null>());
   /** Lectura en curso de cada carpeta: al abrir y al volver a la ventana no se lee dos veces. */
   const inflight = useRef<Record<SourceKind, Promise<boolean> | null>>({ warehouse: null, ici: null });
   /** Lecturas automáticas seguidas que fallaron: el SISMED puede estar guardando a medias. */
@@ -271,6 +275,9 @@ export const GuidesReviewModule: React.FC = () => {
     setSlot(kind, { status: "loading", folder });
     try {
       keep(kind, await loadSource({ kind, files }), folder, filesStamp(files));
+      // Los archivos subidos del ICI se recuerdan (son referencias, no copias) para leer el stock
+      // de otro mes al descargarlo; con carpeta, se lee de ella.
+      if (kind === "ici") iciUploads.current = folder ? null : files;
       return true;
     } catch (err) {
       return fail(kind, folder, (err as Error).message || "No se pudieron leer los archivos del SISMED.");
@@ -640,25 +647,52 @@ export const GuidesReviewModule: React.FC = () => {
    * Stock de un establecimiento o de todos los de la lista (2026-12-01, pedido del usuario): el
    * saldo que declaró en su ICI del mes, consolidado por producto y detallado por lote.
    */
+  useEffect(() => stockByMonth.current.clear(), [iciData]);
+
+  /**
+   * El ICI del mes lote por lote: el último mes viene en lo leído (y en la copia de este equipo);
+   * otro mes se lee del TFORMDET al descargar, de la carpeta o de los archivos subidos. `null`:
+   * el TFORMDET no trae el saldo final; `"unavailable"`: no hay de dónde leerlo ahora.
+   */
+  const stockFor = async (m: string): Promise<StockLot[] | null | "unavailable"> => {
+    const kept = iciData?.ici.stock?.get(m);
+    // Una copia guardada antes del 2026-12-01 trae el saldo sin los movimientos de cada lote.
+    if (kept && !kept.some((l) => !l.moves)) return kept;
+    if (stockByMonth.current.has(m)) return stockByMonth.current.get(m)!;
+    let files: SourceFiles | null = null;
+    const folder = ici?.folder ?? null;
+    if (folder) {
+      try {
+        if ((await folderPermission(folder, true)) === "granted") files = await filesFromFolder(folder, "ici");
+      } catch {
+        files = null;
+      }
+    } else files = iciUploads.current;
+    if (!files?.["TFORMDET.DBF"]) return "unavailable";
+    const lots = await loadStockMonth({ stockMonth: m, files });
+    stockByMonth.current.set(m, lots);
+    return lots;
+  };
+
+  /**
+   * Stock de un establecimiento o de todos los de la lista (2026-12-01, pedido del usuario): lo
+   * que declaró en su ICI del mes elegido (solo ese mes), consolidado por producto y el ICI de
+   * cada lote.
+   */
   const exportStock = async (only?: ReviewItem, list: ReviewItem[] = items) => {
     if (!month || !iciData) return;
-    const stock = iciData.ici.stock;
-    if (!stock) {
-      toast.error("Para el stock hay que volver a leer el SISMED del ICI (⋯ › Volver a leer el SISMED): lo guardado en este equipo es de antes.");
-      return;
-    }
-    const lots = stock.get(month);
-    if (lots?.some((l) => !l.moves)) {
-      toast.error("Para ver los movimientos de cada lote hay que volver a leer el SISMED del ICI (⋯ › Volver a leer el SISMED).");
-      return;
-    }
-    if (!lots) {
-      toast.error(stock.size
-        ? `No está el saldo de ${monthLabel.toLowerCase()}: se guarda el de los últimos ${STOCK_MONTHS} meses del TFORMDET.`
-        : "El TFORMDET de este SISMED no trae el saldo final de los lotes (STOCK_FIN).");
-      return;
-    }
     try {
+      const lots = await stockFor(month);
+      if (lots === "unavailable") {
+        toast.error(ici?.folder
+          ? `Para el stock de ${monthLabel.toLowerCase()} hay que leer el SISMED del ICI y su carpeta no responde ahora. Este equipo solo guarda el último mes.`
+          : `Para el stock de ${monthLabel.toLowerCase()} hay que subir otra vez el TFORMDET del SISMED del ICI (Cambiar las carpetas). Este equipo solo guarda el último mes.`);
+        return;
+      }
+      if (!lots) {
+        toast.error("El TFORMDET de este SISMED no trae el saldo final de los lotes (STOCK_FIN).");
+        return;
+      }
       const destinations = new Set(items.map((i) => i.site.destination));
       const workbook = buildStockWorkbook({
         warehouseName,
@@ -676,7 +710,7 @@ export const GuidesReviewModule: React.FC = () => {
       );
     } catch (err) {
       console.error(err);
-      toast.error("No se pudo preparar el Excel.");
+      toast.error((err as Error)?.message && !(err instanceof TypeError) ? (err as Error).message : "No se pudo preparar el Excel.");
     }
   };
 
