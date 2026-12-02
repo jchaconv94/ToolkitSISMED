@@ -531,13 +531,14 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
             </span>
           </div>
 
-          {/* Los bloques del libro de dos en dos; cada fila con el mismo alto, para que encajen. Sin
+          {/* Los bloques del libro en dos columnas; cada fila con el mismo alto, para que encajen. Sin
               «Bienes y servicios» ni «Recursos que acredita la DISA»: en el libro nunca se usaron
               (pedido del usuario del 2026-12-02). */}
           <div className="grid grid-cols-1 lg:grid-cols-2">
+            {/* Arriba: las ventas a la izquierda; recetas y reembolsos a la derecha. */}
             <div className={cellClass(0)}>
               <Block title="Salidas por venta o exoneración del mes (boletas de venta)">
-                <div className="grid grid-cols-1 sm:grid-cols-2 sm:divide-x sm:divide-slate-200">
+                <div>
                   <Rows>
                     {webData ? (
                       <>
@@ -562,7 +563,7 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                     )}
                   </Rows>
                   <div>
-                    <p className="bg-slate-50 px-4 py-1.5 text-[10.5px] font-black uppercase tracking-wider text-slate-500 max-sm:border-t max-sm:border-slate-200">Importe total de ventas en el mes</p>
+                    <p className="bg-slate-50 px-4 py-1.5 text-[10.5px] font-black uppercase tracking-wider text-slate-500 border-t border-slate-200">Importe total de ventas en el mes</p>
                     <Rows>
                       <Row label="Venta">{formatSoles(sheet?.venta ?? (webData ? sumDeposits(webData.depositos) : book!.venta))}</Row>
                       <Row label="SIS">{formatSoles(sheet?.fondoSis ?? 0)}</Row>
@@ -592,7 +593,20 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                   })()}
                 />
               </Block>
+              <Block title="Cálculo de reembolsos">
+                <FormTable
+                  head={["Criterios", "SIS", "Intv. sanit."]}
+                  rows={sheet ? [
+                    ["A) Reembolso pendiente del mes anterior", formatSoles(sheet.reembolsoSis.anterior), formatSoles(sheet.reembolsoInterv.anterior)],
+                    ["B) Consumos valorados del mes (formato ICI)", formatSoles(sheet.reembolsoSis.consumo), formatSoles(sheet.reembolsoInterv.consumo)],
+                    ["Total de reembolso pendiente", formatSoles(sheet.reembolsoSis.total), formatSoles(sheet.reembolsoInterv.total)],
+                    ["( − ) Fondo entregado en el mes", formatSoles(sheet.reembolsoSis.entregado), formatSoles(sheet.reembolsoInterv.entregado)],
+                  ] : []}
+                  total={["Saldo de deuda al final del mes", formatSoles(sheet?.reembolsoSis.saldo ?? current?.balances.reembolsoSis ?? 0), formatSoles(sheet?.reembolsoInterv.saldo ?? current?.balances.reembolsoInterv ?? 0)]}
+                />
+              </Block>
             </div>
+            {/* Los saldos, uno al lado del otro, y el total de los dos en toda la fila. */}
             <div className={cellClass(2)}>
               <Block title="Cálculo del saldo para compra de medicamentos (90 %)">
                 <Rows>
@@ -626,10 +640,14 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                       <Row label="Saldo" total>{formatSoles(sheet.bloque10.saldo)}</Row>
                     </>
                   ) : <Row label="Saldo" total>{formatSoles(current?.balances.saldo10 ?? 0)}</Row>}
-                  <Row label="Saldo total (100 %)" grand>{formatSoles(sheet?.saldoTotal ?? ((current?.balances.saldo90 ?? 0) + (current?.balances.saldo10 ?? 0)))}</Row>
                 </Rows>
               </Block>
             </div>
+            <div className="flex items-center justify-between gap-4 border-b border-slate-300 bg-slate-800 px-4 py-3 text-white md:px-5 lg:col-span-2">
+              <span className="text-[13.5px] font-black">Saldo total (100 %) <span className="font-semibold text-slate-400">· saldo para medicamentos (90 %) + saldo para gastos (10 %)</span></span>
+              <span className="whitespace-nowrap text-[15px] font-black tabular-nums">{formatSoles(sheet?.saldoTotal ?? ((current?.balances.saldo90 ?? 0) + (current?.balances.saldo10 ?? 0)))}</span>
+            </div>
+            {/* Al final, las listas que crecen (el hospital tiene muchos T6). */}
             <div className={cellClass(4)}>
               <Block title="Relación de depósitos al banco">
                 <DocTable
@@ -666,21 +684,7 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                 />
               </Block>
             </div>
-            <div className={cellClass(6)}>
-              <Block title="Cálculo de reembolsos">
-                <FormTable
-                  head={["Criterios", "SIS", "Intv. sanit."]}
-                  rows={sheet ? [
-                    ["A) Reembolso pendiente del mes anterior", formatSoles(sheet.reembolsoSis.anterior), formatSoles(sheet.reembolsoInterv.anterior)],
-                    ["B) Consumos valorados del mes (formato ICI)", formatSoles(sheet.reembolsoSis.consumo), formatSoles(sheet.reembolsoInterv.consumo)],
-                    ["Total de reembolso pendiente", formatSoles(sheet.reembolsoSis.total), formatSoles(sheet.reembolsoInterv.total)],
-                    ["( − ) Fondo entregado en el mes", formatSoles(sheet.reembolsoSis.entregado), formatSoles(sheet.reembolsoInterv.entregado)],
-                  ] : []}
-                  total={["Saldo de deuda al final del mes", formatSoles(sheet?.reembolsoSis.saldo ?? current?.balances.reembolsoSis ?? 0), formatSoles(sheet?.reembolsoInterv.saldo ?? current?.balances.reembolsoInterv ?? 0)]}
-                />
-              </Block>
-            </div>
-            <div className={cellClass(7)}>
+            <div className="min-w-0 border-t border-slate-300 lg:col-span-2">
               <Block title="Deuda al cierre del mes">
                 <div className="space-y-1 px-4 py-3 text-[13.5px] text-slate-700 md:px-5">
                   {ledger ? debtLines(ledger, period, book, shownBook).map((line, i) => <p key={i} className={line.tone === "danger" ? "font-bold text-red-700" : ""}>{line.text}</p>) : <p>—</p>}
@@ -765,7 +769,7 @@ const STATUS_STYLE: Record<Tone, string> = {
 };
 
 /** La celda de un bloque en la rejilla de dos columnas: líneas entre bloques, como el formato. */
-const cellClass = (index: number) => `min-w-0 border-b border-slate-300 ${index % 2 === 0 ? "lg:border-r" : ""} ${index >= 6 ? "lg:border-b-0 max-lg:last:border-b-0" : ""}`;
+const cellClass = (index: number) => `min-w-0 ${index % 2 === 0 ? "lg:border-r" : ""} border-slate-300 ${index >= 4 ? "max-lg:border-b" : "border-b"}`;
 
 /** Una casilla de la cabecera del formato: etiqueta pequeña y el dato. */
 const Cell: React.FC<{ label: string; children: React.ReactNode; className?: string; last?: boolean }> = ({ label, children, className = "", last }) => (
