@@ -4,14 +4,16 @@ import {
   Receipt, Save, ShoppingBag, Trash2, Truck, XCircle,
 } from "lucide-react";
 import {
-  boletasUsadas, checkBoletas, checkDeposits, checkExpenses, imeMonth, issueFact, monthName, periodLabel, round2, ventasPorBoletas,
-  type ImeBalances, type ImeBoletas, type ImeDeposit, type ImeExpense, type ImeIssue, type ImeLastBoleta, type ImePayment, type ImePeriod, type ImeResult,
+  boletasUsadas, checkBoletas, checkDeposits, checkExpenses, imeMonth, issueFact, monthName, periodLabel, setDepositAmount, ventasPorBoletas,
+  type ImeBalances, type ImeBoletas, type ImeDeposit, type ImeExpense, type ImeIssue, type ImeLastBoleta, type ImePeriod, type ImeResult,
 } from "../services/imeCalc";
 import type { ImeExplanation, ImeSismedData, ImeWebData } from "../services/imeStore";
 import { formatSoles } from "../services/numberFormat";
 import { useModuleHeaderOverride } from "../contexts/ModuleHeaderContext";
+import { ImePaymentPicker, type ImePayChoice } from "./ImePaymentPicker";
 import { ImeSummary } from "./ImeSummary";
 import { ModuleFooterPortal } from "./ui/ModuleHeaderSlot";
+import { DecimalInput } from "./ui/kit";
 
 /**
  * Registro del IME paso a paso (pedido del usuario del 2026-12-01: «tiene que ser 100 % amigable
@@ -302,32 +304,15 @@ export const ImeWizard: React.FC<ImeWizardProps> = ({ site, period, prev, lastBo
 
   // Qué paga cada T6: la venta del mes (si hubo) y las deudas de meses anteriores. Con una sola
   // opción no se pregunta; con varias, el responsable marca cuáles y, si son varias, cuánto a cada una.
-  const payOptions: { period: ImePeriod; label: string; owed: number; current: boolean }[] = [
+  const payOptions: ImePayChoice[] = [
     ...(hadSales ? [{ period, label: `Venta de ${mes}`, owed: sismed.venta, current: true }] : []),
     ...debtLines.map((d) => ({ period: d.period, label: `Deuda de ${periodLabel(d.period)}`, owed: d.amount, current: false })),
   ];
   const newDeposit = (): ImeDeposit => ({
     fecha: "", numero: "", importe: 0,
-    ...(hadSales ? {} : { paga: payOptions.length === 1 ? [{ period: payOptions[0].period, amount: 0 }] : [] }),
+    ...(hadSales || payOptions.length === 0 ? {} : { paga: payOptions.length === 1 ? [{ period: payOptions[0].period, amount: 0 }] : [] }),
   });
-  const selectionOf = (d: ImeDeposit): ImePeriod[] => (d.paga ? d.paga.map((p) => p.period) : [period]);
-  const togglePayment = (index: number, target: ImePeriod) => setDepositos((list) => list.map((d, i) => {
-    if (i !== index) return d;
-    const selected = selectionOf(d);
-    const next = selected.includes(target) ? selected.filter((p) => p !== target) : [...selected, target];
-    if (next.length <= 1) return { ...d, paga: next.map((p) => ({ period: p, amount: d.importe })) };
-    const debts = next.filter((p) => p !== period);
-    const paga: ImePayment[] = debts.map((p) => ({
-      period: p,
-      amount: d.paga?.find((x) => x.period === p && d.paga!.length > 1)?.amount ?? payOptions.find((o) => o.period === p)?.owed ?? 0,
-    }));
-    if (next.includes(period)) paga.unshift({ period, amount: Math.max(0, round2(d.importe - paga.reduce((t, x) => t + x.amount, 0))) });
-    return { ...d, paga };
-  }));
-  const setPayAmount = (index: number, target: ImePeriod, amount: number) =>
-    setDepositos((list) => list.map((d, i) => (i === index ? { ...d, paga: d.paga?.map((p) => (p.period === target ? { ...p, amount } : p)) } : d)));
-  const setImporte = (index: number, importe: number) =>
-    setDepositos((list) => list.map((d, i) => (i !== index ? d : { ...d, importe, paga: d.paga && d.paga.length === 1 ? [{ ...d.paga[0], amount: importe }] : d.paga })));
+  const setImporte = (index: number, importe: number) => setDepositos((list) => list.map((d, i) => (i !== index ? d : setDepositAmount(d, importe))));
 
   return (
     <div className="mx-auto max-w-3xl pb-28 md:pb-8">
@@ -460,37 +445,14 @@ export const ImeWizard: React.FC<ImeWizardProps> = ({ site, period, prev, lastBo
                     <label><span className="mb-1 block text-[14px] font-bold text-slate-700">Fecha</span><input type="date" value={d.fecha} onChange={(e) => setDeposit(i, { fecha: e.target.value })} className={fieldClass} /></label>
                     <label><span className="mb-1 block text-[14px] font-bold text-slate-700">Importe</span>
                       <span className="relative block"><span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[16px] font-bold text-slate-400">S/</span>
-                        <input inputMode="decimal" placeholder="0,00" value={d.importe ? String(d.importe).replace(".", ",") : ""} onChange={(e) => setImporte(i, toNumber(e.target.value))} className={`${fieldClass} pl-10 text-right font-bold`} />
+                        <DecimalInput placeholder="0,00" value={d.importe} onChange={(v) => setImporte(i, v)} className={`${fieldClass} pl-10 text-right font-bold`} />
                       </span>
                     </label>
                   </div>
                   {payOptions.length > 1 && (
                     <div className="mt-4 border-t border-slate-100 pt-4">
                       <p className="mb-2 text-[15px] font-bold text-slate-800">¿Qué pagó con este T6?</p>
-                      <div className="space-y-2">
-                        {payOptions.map((o) => {
-                          const selected = selectionOf(d).includes(o.period);
-                          const multi = selectionOf(d).length > 1;
-                          const amount = d.paga?.find((p) => p.period === o.period)?.amount ?? 0;
-                          return (
-                            <div key={o.period} className={`flex flex-wrap items-center gap-3 rounded-xl border-2 px-3 py-2 ${selected ? "border-teal-600 bg-teal-50/60" : "border-slate-200"}`}>
-                              <button type="button" role="checkbox" aria-checked={selected} onClick={() => togglePayment(i, o.period)} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left">
-                                <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-md border-2 ${selected ? "border-teal-600 bg-teal-600 text-white" : "border-slate-300 bg-white"}`}>{selected && <CheckCircle2 className="h-4 w-4" />}</span>
-                                <span className="min-w-0">
-                                  <span className={`block text-[15px] font-bold ${o.current ? "text-slate-900" : "text-red-700"}`}>{o.label}</span>
-                                  <span className="block text-[13px] text-slate-500">{o.current ? `vendió ${formatSoles(o.owed)}` : `debe ${formatSoles(o.owed)}`}</span>
-                                </span>
-                              </button>
-                              {selected && multi && (
-                                <span className="relative block w-full sm:w-36">
-                                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[14px] font-bold text-slate-400">S/</span>
-                                  <input aria-label={`Cuánto pagó de ${o.label}`} inputMode="decimal" value={amount ? String(amount).replace(".", ",") : ""} onChange={(e) => setPayAmount(i, o.period, toNumber(e.target.value))} className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-right text-[15px] font-bold outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15" />
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
+                      <ImePaymentPicker deposit={d} period={period} options={payOptions} onChange={(next) => setDepositos((l) => l.map((x, j) => (j === i ? next : x)))} />
                     </div>
                   )}
                 </Card>
@@ -534,7 +496,7 @@ export const ImeWizard: React.FC<ImeWizardProps> = ({ site, period, prev, lastBo
                     <label><span className="mb-1 block text-[14px] font-bold text-slate-700">Fecha</span><input type="date" value={g.fecha} onChange={(e) => setExpense(i, { fecha: e.target.value })} className={fieldClass} /></label>
                     <label><span className="mb-1 block text-[14px] font-bold text-slate-700">Importe</span>
                       <span className="relative block"><span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[16px] font-bold text-slate-400">S/</span>
-                        <input inputMode="decimal" placeholder="0,00" value={g.importe ? String(g.importe).replace(".", ",") : ""} onChange={(e) => setExpense(i, { importe: toNumber(e.target.value) })} className={`${fieldClass} pl-10 text-right font-bold`} />
+                        <DecimalInput placeholder="0,00" value={g.importe} onChange={(v) => setExpense(i, { importe: v })} className={`${fieldClass} pl-10 text-right font-bold`} />
                       </span>
                     </label>
                   </div>

@@ -71,7 +71,7 @@ Las fechas vienen de muchas formas: número de serie de Excel, «05/10/2026», �
 | Saldos y guías (2026-12-01, **reemplaza** lo del 2026-11-11) | **Como el libro:** las guías bajan el **reembolso SIS pendiente**; el 90 % sube con el 90 % de lo depositado y no baja; el 10 % sube con el 10 % y baja con los gastos de bienes y servicios. (El 2026-11-11 se había decidido que el 90 % bajara con las guías, porque se le dijo al usuario que las compras nunca se restaban; sí se restaban, del reembolso SIS. Con las cifras de 2026, restarlas del 90 % lo dejaba muy en negativo.) |
 | Qué guías (2026-12-01) | **Solo las de referencia SISMED**, sin Estrategia ni Transferencias, con la regla de las «Guías valorizadas» de Revisión de guías (`referenceGroup`, `countsForIme`). |
 | De dónde salen los datos del SISMED (2026-12-01) | **La web lee la carpeta `DATOS` del SISMED del establecimiento**, como Revisión de guías (Chrome y Edge; en otro navegador se suben los archivos): venta y consumos valorizados (TFORMDET), recetas por componente (TFORMATO) y guías de ingreso del mes (TMOVIM). A mano solo los T6, las boletas y los gastos. |
-| Historial del libro (2026-12-01) | **Se importa todo**, tal cual y de solo lectura (IME, T6 y guías), para consultarlo e imprimirlo; los saldos del último mes del libro son el punto de partida. La importación **se puede repetir**: solo agrega o actualiza meses. |
+| Historial del libro (2026-12-01) | **Se importa todo**, tal cual (IME, T6 y guías; desde el 2026-12-02 la UNGET puede regularizar sus deudas, §4.1), para consultarlo e imprimirlo; los saldos del último mes del libro son el punto de partida. La importación **se puede repetir**: solo agrega o actualiza meses. |
 | Desde cuándo (2026-12-01) | La web empieza con **enero 2027** (se registra en febrero): en diciembre los responsables aún no sabrán usarla. **Noviembre y diciembre 2026 se terminan en el libro** y se importan después. |
 | Un IME por establecimiento (2026-12-01) | **Uno solo**, con todas sus farmacias y puestos comunales sumados: los puestos no venden, su venta pasa a la farmacia principal. |
 | Boletas (2026-12-01) | Las escribe el responsable; si se pueden sacar del SISMED, mejor (pendiente comprobar con un `TVENTA.DBF` real si el número de boleta queda guardado). La web **revisa que la numeración siga** a la del mes anterior (si salta, que lo sustente: talonario perdido, boleta perdida…) y que **las boletas usadas menos las anuladas o de exoneración den las ventas por demanda del SISMED**. |
@@ -80,6 +80,9 @@ Las fechas vienen de muchas formas: número de serie de Excel, «05/10/2026», �
 | Que sea fácil (2026-12-01, con mucho énfasis) | **«Tiene que ser 100 % amigable»**: el personal no sabe manejar computadora. El primer prototipo (un formulario con todo a la vista) se rechazó por complicado. Ahora es un **asistente de 5 pasos**, una pregunta por pantalla, con lo del SISMED ya escrito y **validaciones para cada caso real**. **No agregar lo que el usuario no pidió** («no hagas cosas que no te digo»; el libro «es bien sencillo»). |
 | Pantalla principal del responsable (2026-12-01) | **Sin bloques grandes arriba** (se rechazó el aviso «Falta registrar», el recuadro de deudas y los indicadores): entra **directo a su IME del mes**; sus IME anteriores van en otra pestaña, «Registrados». Las deudas se ven dentro del paso de depósitos. |
 | Corregir (2026-12-01) | El responsable **puede corregir** su IME si se equivocó. El **informático SISMED de la UNGET** lo corrige cuando le llevan el informe y **queda corregido**: no hay aprobar ni observar, ni vuelve a la farmacia. |
+| Cómo se deposita (2026-12-02, explicado por el usuario) | El responsable llena el IME y, si debe, paga la deuda con un T6. **Un establecimiento** suele hacer un solo T6 al mes por toda su venta; si debía 20 y vendió 30, muchas veces hace un solo T6 de 50, o solo uno de 20 para el mes anterior. **El hospital** hace varios T6 (cada tres días): uno de ellos es de la deuda que arrastra y los demás son parte de la venta; lo que falta de la venta queda como deuda del mes siguiente. Por eso cada T6 dice qué paga (§3). |
+| Revisión de la UNGET (2026-12-02) | Rechazado: la tabla con un detalle en ventana («no me sirve… ese detalle está horrible… las vistas que estás haciendo están demasiado básicas»). El informático **revisa el T6, las ventas y las boletas y corrige ahí mismo**: página entera por establecimiento (§3.3). |
+| Deudas antiguas del libro (2026-12-02) | Las registra el responsable, pero **el informático también puede regularizarlas**: revisa los T6 y corrige si se llenó mal. En un mes del libro la UNGET anota qué deudas pagaron sus T6 y cuánto quedó debiendo (§4.1); así se cierran, por ejemplo, las del hospital de febrero y marzo 2026 si sus T6 dicen que se pagaron. |
 
 ---
 
@@ -88,6 +91,7 @@ Las fechas vienen de muchas formas: número de serie de Excel, «05/10/2026», �
 - `imeMonth(saldosDelMesAnterior, datos)` arma todas las cifras del Anexo 06 de un mes: venta (lo depositado), lo regularizado, los bloques del 90 % y del 10 %, el saldo total, los reembolsos SIS e intervención, la deuda y los saldos con que cierra.
 - **Deuda, mes por mes** (`applyDeposits`): a lo que se debía de cada mes anterior se suma la venta del mes, y cada T6 paga lo que dice (`paga`; sin reparto, la venta del mes). Queda la lista de lo pendiente por mes (`deudas` de los saldos) y lo pagado de más aparte. Sin venta del SISMED (meses importados) lo depositado solo paga deudas anteriores. Un mes importado del libro trae sus deudas mes por mes, armadas con DEUDA y MESES REGULARIZADOS (§4.1).
 - `imeChain` recorre los meses de un establecimiento: un mes importado trae sus saldos guardados; uno de la web los calcula **desde el mes anterior en el momento**, así que corregir un mes corrige los siguientes. **Si falta el mes anterior no se calcula** y se avisa (`missingPrevious`).
+- `siteBalances` (`services/imeStore.ts`, 2026-12-02) recalcula los saldos de **todos** los meses de un establecimiento: los del libro conservan sus saldos de 90 %, 10 % y reembolsos y rehacen sus deudas desde las del mes anterior (lo regularizado por la UNGET o, si no, MESES REGULARIZADOS y DEUDA); los de la web se calculan enteros. Lo usan corregir, regularizar e importar.
 - Todo se redondea a céntimos en cada paso.
 
 ### 3.1 Validaciones (cada caso real que contó el usuario el 2026-12-01)
@@ -119,6 +123,22 @@ Dos niveles: **error** (hay que corregirlo para seguir) y **explicar** (puede pa
 
 El pie lleva «Atrás» y «Siguiente»; «Siguiente» no avanza mientras haya algo en rojo o en amarillo sin explicar, y dice por qué. La UNGET ve por mes quién falta, cuánto depositó cada uno, cuánto debe y desde hace cuántos meses, abre cada IME con sus explicaciones y lo **corrige** con el mismo asistente (o lo registra si falta).
 
+### 3.3 La revisión de la UNGET (`components/ImeReview.tsx`, 2026-12-02)
+
+La lista del mes tiene una columna **«Revisar»** con lo que no cuadra (`reviewMonth` de `services/imeReview.ts`): «Depositó menos» / «No depositó», «Salto de boletas», «Cambio de serie», «Boletas repetidas», «Boletas no cuadran», «T6 fuera de fecha», «Depositó de más», «T6 con error», «T6 no suman» (meses del libro: sus T6 no dan lo que el libro dice que depositó) y cuántas explicaciones dio el responsable; el filtro «Con algo que revisar» y el indicador «Por revisar» los juntan.
+
+Al tocar un establecimiento se abre su **página de revisión**, entera (no una ventana):
+
+- **Cabecera oscura:** establecimiento, mes (con ‹ › y lista), estado (Registrado, Del libro, Corregido o Regularizado por la UNGET, Falta registrar), quién lo registró y quién lo corrigió, y ‹ N de M › para pasar al siguiente de la lista sin volver a ella.
+- **Cuatro comprobaciones:** venta del mes frente a lo depositado para ella, boletas (frente a las ventas del SISMED y su numeración), los T6 y la deuda al cierre. Cada una dice en palabras qué pasa y lleva a su sección.
+- **Depósitos (T6):** número, fecha, importe y **qué paga** cada uno (venta del mes o la deuda de un mes, con su monto).
+- **Lo que tenía que depositar** (`monthLedger`): una fila por deuda de meses anteriores y otra por la venta del mes, con *debía · pagó este mes · queda*. Es la cuenta que el informático compara con los T6.
+- **Boletas**, **ventas y recetas del SISMED** (o del libro), **guías SISMED**, **gastos del 10 %** y **lo que explicó el responsable**. A la derecha, las **cifras del Anexo 06**.
+
+**La UNGET corrige ahí mismo** un mes de la web: toca un T6 (número, fecha, importe y qué paga), las boletas o un gasto, lo cambia en su ventana, y abajo aparece «Cambios sin guardar · Descartar · Guardar corrección». Lo que está en rojo no deja guardar; lo que pide explicación no la pide al informático. Al salir con cambios sin guardar se pregunta. Si el mes **falta**, lo registra leyendo el SISMED del establecimiento («Leer el SISMED y registrarlo»). Al guardar se recalculan los meses siguientes (`laterBalances`) y queda «Corregido por …» (`corrected_by`).
+
+**La farmacia** ve la misma página desde «Registrados», sin editar; su «Corregir» abre su asistente.
+
 ## 4. Importación del libro (`services/imeBook.ts`)
 
 `readImeBook(archivo)` lee solo las hojas del IME (0,4 s con el libro real) y devuelve cada mes con sus boletas, recetas, consumos, saldos guardados, texto de regularización, «No venta» / «No depósito», depósitos, guías, gastos y fondos, ordenados por establecimiento y mes, más la lista de establecimientos. Las líneas de detalle de un mes sin IME guardado se cuentan aparte (`orphans`) y no se importan.
@@ -141,6 +161,8 @@ Con el libro real: 268 pagos anotados y 4 deducidos; quedan S/ 5 243,72 por depo
 
 **Para que la web tenga las deudas corregidas hay que volver a importar el libro** (⋯ → «Importar del libro INFOSISMED»): reemplaza los meses del libro y no toca los registrados en la web.
 
+**Regularizar un mes del libro (2026-12-02).** Solo la UNGET y el ADMIN (`app_ime_regularize`). En la página de revisión, «Regularizar» abre los T6 del mes y lo que se debía al empezarlo: se anota cuánto pagó de cada deuda y cuánto quedó debiendo de la venta del mes, con una nota opcional. Queda en el mes como `regularizado` y reemplaza lo leído de MESES REGULARIZADOS y DEUDA; «Volver a lo del libro» lo quita. Los saldos del 90 %, del 10 % y de los reembolsos del libro no cambian: solo las deudas, de ese mes y de **todos los siguientes** (`siteBalances` de `services/imeStore.ts` rehace las deudas de los meses del libro desde el anterior y calcula enteros los de la web). **Volver a importar el libro no pisa un mes regularizado**, y al terminar la web recalcula los saldos de los establecimientos con meses de la web o regularizados (`app_ime_balances`). Los meses importados antes de este cambio no traen DEUDA aparte: sale de sus saldos (`bookOwnDebt`).
+
 ---
 
 ## 5. Plan
@@ -155,15 +177,15 @@ Con el libro real: 268 pagos anotados y 4 deducidos; quedan S/ 5 243,72 por depo
 ### Puesta en marcha
 
 1. Publicar la web (se hace sola al unir el PR).
-2. Ejecutar `supabase/SUPABASE_IME.sql` en el SQL Editor de Supabase (necesita `SUPABASE_DISPONIBILIDAD_HISTORIAL.sql`, ya aplicado). Sin él, el módulo dice qué archivo falta.
+2. Ejecutar `supabase/SUPABASE_IME.sql` en el SQL Editor de Supabase (necesita `SUPABASE_DISPONIBILIDAD_HISTORIAL.sql`, ya aplicado). Sin él, el módulo dice qué archivo falta. **Si ya se ejecutó antes del 2026-12-02, se vuelve a ejecutar** (es idempotente): agrega quién corrigió (`corrected_by`, `corrected_at`), la regularización de meses del libro y el recálculo después de importar.
 3. En Administración → Roles, dar el módulo «IME de farmacia» al rol del responsable de farmacia y al de la UNGET.
 4. La UNGET importa el libro INFOSISMED (⋯ → «Importar del libro INFOSISMED»); se puede repetir cuando el libro tenga noviembre y diciembre 2026.
 
 ### Cómo funciona
 
 - **El responsable de farmacia** entra directo a su IME del mes que sigue al último guardado (sin pasar del último mes cerrado); la pestaña «Registrados» tiene los anteriores. Primero se lee su SISMED; si el mes anterior no está, se dice cuál falta.
-- **La UNGET** elige el mes y ve sus establecimientos: registrado, del libro o falta, cuánto depositó cada uno, cuánto debe y desde hace cuántos meses. Abre cada IME y lo corrige con el mismo asistente (queda corregido); si falta, lo puede registrar con los archivos del SISMED del establecimiento.
-- **Al guardar**, la base revisa jurisdicción, que el mes esté cerrado, que exista el mes anterior, que no sea un mes del libro y que ningún T6 esté en otro IME; la web manda los saldos recalculados de los meses siguientes.
+- **La UNGET** elige el mes y ve sus establecimientos: registrado, del libro o falta, la venta del SISMED, cuánto depositó (y en cuántos T6), cuánto debe y de qué meses, y qué revisar. Abre cada IME en su página de revisión (§3.3) y lo corrige ahí mismo (queda corregido); si falta, lo registra con los archivos del SISMED del establecimiento; de un mes del libro regulariza sus deudas (§4.1).
+- **Al guardar**, la base revisa jurisdicción, que el mes esté cerrado, que exista el mes anterior, que no sea un mes del libro (esos solo se regularizan) y que ningún T6 esté en otro IME; la web manda los saldos recalculados de los meses siguientes, del libro y de la web.
 
 ### Pendiente
 

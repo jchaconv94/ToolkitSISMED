@@ -157,8 +157,8 @@ export interface BookDebtMonth {
 }
 
 /**
- * Recorre los meses de un establecimiento (en orden) y devuelve, para cada uno, lo que pagó de
- * deudas anteriores y lo que quedó debiendo al cerrar, mes por mes.
+ * Un mes del libro a partir de lo que se debía al empezarlo: lo que pagó de deudas anteriores y lo
+ * que quedó debiendo al cerrar, mes por mes.
  *
  * - Cada pago va al mes que nombra el texto; si ese mes no debe nada (el mes mal elegido en el
  *   formulario, o «DEUDA DE INVENTARIO» sin mes), a la deuda que tiene justo ese monto.
@@ -166,70 +166,116 @@ export interface BookDebtMonth {
  *   se marca `deducido`: el libro no lo anotó, pero el monto lo dice.
  * - Lo demás no cambia nada: lo que no se pudo cruzar sigue como deuda y el texto se ve tal cual.
  */
+export const bookDebtStep = (start: ImeDebt[], m: BookDebtMonth): { pagos: BookDebtPayment[]; deudas: ImeDebt[] } => {
+  const open = openDebts(start, m.period);
+  const [year, monthNumber] = m.period.split("-").map(Number);
+  const paid = new Map<ImePeriod, number>();
+  const pay = (period: ImePeriod, wanted: number | null) => {
+    const owed = open.get(period) ?? 0;
+    const amount = round2(Math.min(owed, wanted ?? owed));
+    if (amount <= 0.004) return 0;
+    const left = round2(owed - amount);
+    if (left > 0.004) open.set(period, left);
+    else open.delete(period);
+    paid.set(period, round2((paid.get(period) ?? 0) + amount));
+    return amount;
+  };
+  /** El último mes con ese nombre antes del pago; si ese no debe nada, uno anterior que sí deba. */
+  const resolve = (month: number, explicitYear: number | null): ImePeriod | null => {
+    if (explicitYear) return periodOf(explicitYear, month);
+    const candidates = [0, 1, 2, 3, 4].map((k) => periodOf(year - k - (month >= monthNumber ? 1 : 0), month));
+    return candidates.find((p) => (open.get(p) ?? 0) > 0.004) ?? null;
+  };
+  /** La deuda pendiente que tiene justo ese monto (el mes mal elegido o «DEUDA DE INVENTARIO»). */
+  const sameAmount = (amount: number | null): ImePeriod | null =>
+    amount === null ? null : [...open.keys()].sort().find((p) => Math.abs((open.get(p) ?? 0) - amount) <= 0.05) ?? null;
+
+  const inferred = new Set<ImePeriod>();
+  if (!m.regularizacion.trim() && m.depositado > 0.004 && open.size) {
+    const all = round2([...open.values()].reduce((sum, v) => sum + v, 0));
+    const match = Math.abs(all - m.depositado) <= 0.05 ? [...open.keys()] : [sameAmount(m.depositado)].filter((p): p is ImePeriod => p !== null);
+    for (const period of match) {
+      pay(period, null);
+      inferred.add(period);
+    }
+  }
+
+  const { total, items } = parseRegularization(m.regularizacion);
+  const payments = items.filter((item) => !item.demas && !item.nota);
+  for (const item of payments) {
+    const amount = item.amount ?? (payments.length === 1 ? total : null);
+    // Sin monto, solo se paga lo que el texto nombra: los meses completos.
+    if (amount === null && !item.months.length) continue;
+    let targets: ImePeriod[];
+    if (item.months.length) {
+      const named = item.months.map((x) => resolve(x.month, x.year)).filter((p): p is ImePeriod => p !== null).sort();
+      const match = named.length ? null : sameAmount(amount);
+      targets = named.length ? named : match ? [match] : [];
+    } else {
+      const match = sameAmount(amount);
+      targets = match ? [match] : isGeneric(item.motivo) || /\bDEUDA\b/.test(item.motivo) ? [...open.keys()].sort() : [];
+    }
+    let left = amount;
+    for (const period of targets) {
+      if (left !== null && left <= 0.004) break;
+      const done = pay(period, left);
+      if (left !== null) left = round2(left - done);
+    }
+  }
+
+  if (m.deuda > 0.004) open.set(m.period, round2((open.get(m.period) ?? 0) + m.deuda));
+  return {
+    pagos: [...paid].map(([period, amount]) => (inferred.has(period) ? { period, amount, deducido: true } : { period, amount })).sort((a, b) => a.period.localeCompare(b.period)),
+    deudas: sortedDebts(open),
+  };
+};
+
+/**
+ * Recorre los meses de un establecimiento (en orden) y devuelve, para cada uno, lo que pagó de
+ * deudas anteriores y lo que quedó debiendo al cerrar, mes por mes (`bookDebtStep`).
+ */
 export const bookDebtChain = (months: BookDebtMonth[]): Array<{ period: ImePeriod; pagos: BookDebtPayment[]; deudas: ImeDebt[] }> => {
-  const open = new Map<ImePeriod, number>();
-  const sorted = [...months].sort((a, b) => a.period.localeCompare(b.period));
-  return sorted.map((m) => {
-    const [year, monthNumber] = m.period.split("-").map(Number);
-    const paid = new Map<ImePeriod, number>();
-    const pay = (period: ImePeriod, wanted: number | null) => {
-      const owed = open.get(period) ?? 0;
-      const amount = round2(Math.min(owed, wanted ?? owed));
-      if (amount <= 0.004) return 0;
-      const left = round2(owed - amount);
-      if (left > 0.004) open.set(period, left);
-      else open.delete(period);
-      paid.set(period, round2((paid.get(period) ?? 0) + amount));
-      return amount;
-    };
-    /** El último mes con ese nombre antes del pago; si ese no debe nada, uno anterior que sí deba. */
-    const resolve = (month: number, explicitYear: number | null): ImePeriod | null => {
-      if (explicitYear) return periodOf(explicitYear, month);
-      const candidates = [0, 1, 2, 3, 4].map((k) => periodOf(year - k - (month >= monthNumber ? 1 : 0), month));
-      return candidates.find((p) => (open.get(p) ?? 0) > 0.004) ?? null;
-    };
-    /** La deuda pendiente que tiene justo ese monto (el mes mal elegido o «DEUDA DE INVENTARIO»). */
-    const sameAmount = (amount: number | null): ImePeriod | null =>
-      amount === null ? null : [...open.keys()].sort().find((p) => Math.abs((open.get(p) ?? 0) - amount) <= 0.05) ?? null;
-
-    const inferred = new Set<ImePeriod>();
-    if (!m.regularizacion.trim() && m.depositado > 0.004 && open.size) {
-      const all = round2([...open.values()].reduce((sum, v) => sum + v, 0));
-      const match = Math.abs(all - m.depositado) <= 0.05 ? [...open.keys()] : [sameAmount(m.depositado)].filter((p): p is ImePeriod => p !== null);
-      for (const period of match) {
-        pay(period, null);
-        inferred.add(period);
-      }
-    }
-
-    const { total, items } = parseRegularization(m.regularizacion);
-    const payments = items.filter((item) => !item.demas && !item.nota);
-    for (const item of payments) {
-      const amount = item.amount ?? (payments.length === 1 ? total : null);
-      // Sin monto, solo se paga lo que el texto nombra: los meses completos.
-      if (amount === null && !item.months.length) continue;
-      let targets: ImePeriod[];
-      if (item.months.length) {
-        const named = item.months.map((x) => resolve(x.month, x.year)).filter((p): p is ImePeriod => p !== null).sort();
-        const match = named.length ? null : sameAmount(amount);
-        targets = named.length ? named : match ? [match] : [];
-      } else {
-        const match = sameAmount(amount);
-        targets = match ? [match] : isGeneric(item.motivo) || /\bDEUDA\b/.test(item.motivo) ? [...open.keys()].sort() : [];
-      }
-      let left = amount;
-      for (const period of targets) {
-        if (left !== null && left <= 0.004) break;
-        const done = pay(period, left);
-        if (left !== null) left = round2(left - done);
-      }
-    }
-
-    if (m.deuda > 0.004) open.set(m.period, round2((open.get(m.period) ?? 0) + m.deuda));
-    return {
-      period: m.period,
-      pagos: [...paid].map(([period, amount]) => (inferred.has(period) ? { period, amount, deducido: true } : { period, amount })).sort((a, b) => a.period.localeCompare(b.period)),
-      deudas: [...open].map(([period, amount]) => ({ period, amount })).sort((a, b) => a.period.localeCompare(b.period)),
-    };
+  let deudas: ImeDebt[] = [];
+  return [...months].sort((a, b) => a.period.localeCompare(b.period)).map((m) => {
+    const step = bookDebtStep(deudas, m);
+    deudas = step.deudas;
+    return { period: m.period, ...step };
   });
 };
+
+/**
+ * Lo que la UNGET dejó escrito al regularizar un mes del libro, revisando sus T6: qué deudas de
+ * meses anteriores se pagaron ese mes y cuánto quedó debiendo de la venta del propio mes. Reemplaza
+ * lo que se leía de MESES REGULARIZADOS y DEUDA.
+ */
+export interface ImeBookRegularization {
+  pagos: ImeDebt[];
+  deuda: number;
+  nota: string;
+}
+
+/** Un mes del libro regularizado por la UNGET: paga lo que dice y suma lo que quedó debiendo. */
+export const regularizedStep = (start: ImeDebt[], period: ImePeriod, reg: ImeBookRegularization): { pagos: BookDebtPayment[]; deudas: ImeDebt[] } => {
+  const open = openDebts(start, period);
+  const pagos: BookDebtPayment[] = [];
+  for (const p of [...reg.pagos].sort((a, b) => a.period.localeCompare(b.period))) {
+    const owed = open.get(p.period) ?? 0;
+    const amount = round2(Math.min(owed, p.amount || 0));
+    if (amount <= 0.004) continue;
+    const left = round2(owed - amount);
+    if (left > 0.004) open.set(p.period, left);
+    else open.delete(p.period);
+    pagos.push({ period: p.period, amount });
+  }
+  if (reg.deuda > 0.004) open.set(period, round2(reg.deuda));
+  return { pagos, deudas: sortedDebts(open) };
+};
+
+/** Lo que se debía al empezar el mes (solo meses anteriores, del más antiguo al más reciente). */
+const openDebts = (start: ImeDebt[], period: ImePeriod) =>
+  new Map<ImePeriod, number>(
+    [...start].filter((d) => d.period < period && d.amount > 0.004).sort((a, b) => a.period.localeCompare(b.period)).map((d) => [d.period, round2(d.amount)]),
+  );
+
+const sortedDebts = (open: Map<ImePeriod, number>): ImeDebt[] =>
+  [...open].map(([period, amount]) => ({ period, amount })).sort((a, b) => a.period.localeCompare(b.period));

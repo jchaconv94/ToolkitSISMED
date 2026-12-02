@@ -161,6 +161,43 @@ export const ZERO_BALANCES: ImeBalances = { saldo90: 0, saldo10: 0, reembolsoSis
 export const depositPayments = (deposito: ImeDeposit, period: ImePeriod): ImePayment[] =>
   deposito.paga && deposito.paga.length ? deposito.paga : [{ period, amount: deposito.importe }];
 
+/** Lo que un T6 puede pagar: la venta del mes del IME o la deuda de un mes anterior. */
+export interface ImePayOption {
+  period: ImePeriod;
+  /** Lo que se vendió (el mes del IME) o lo que se debía (un mes anterior). */
+  owed: number;
+  current: boolean;
+}
+
+/** Los meses que paga un T6; sin reparto, la venta del mes del IME. */
+export const paymentPeriods = (deposito: ImeDeposit, period: ImePeriod): ImePeriod[] =>
+  deposito.paga ? deposito.paga.map((p) => p.period) : [period];
+
+/**
+ * Marca o desmarca lo que paga un T6. Con una sola cosa marcada, la paga entera; con varias, cada
+ * deuda propone lo que se debía y la venta del mes se queda con el resto del importe.
+ */
+export const togglePayment = (deposito: ImeDeposit, target: ImePeriod, period: ImePeriod, options: ImePayOption[]): ImeDeposit => {
+  const selected = paymentPeriods(deposito, period);
+  const next = selected.includes(target) ? selected.filter((p) => p !== target) : [...selected, target];
+  if (next.length <= 1) return { ...deposito, paga: next.map((p) => ({ period: p, amount: deposito.importe })) };
+  const debts = next.filter((p) => p !== period).sort();
+  const paga: ImePayment[] = debts.map((p) => ({
+    period: p,
+    amount: (deposito.paga && deposito.paga.length > 1 ? deposito.paga.find((x) => x.period === p)?.amount : undefined) ?? options.find((o) => o.period === p)?.owed ?? 0,
+  }));
+  if (next.includes(period)) paga.unshift({ period, amount: Math.max(0, round2(deposito.importe - paga.reduce((t, x) => t + x.amount, 0))) });
+  return { ...deposito, paga };
+};
+
+/** Cuánto paga un T6 de un mes, cuando paga varios. */
+export const setPaymentAmount = (deposito: ImeDeposit, target: ImePeriod, amount: number): ImeDeposit =>
+  ({ ...deposito, paga: deposito.paga?.map((p) => (p.period === target ? { ...p, amount } : p)) });
+
+/** El importe de un T6; si paga una sola cosa, la paga entera. */
+export const setDepositAmount = (deposito: ImeDeposit, importe: number): ImeDeposit =>
+  ({ ...deposito, importe, paga: deposito.paga && deposito.paga.length === 1 ? [{ ...deposito.paga[0], amount: importe }] : deposito.paga });
+
 /**
  * Lo que había que depositar (las deudas de meses anteriores y la venta del mes) frente a lo que
  * cada T6 dice que paga. Lo que nadie pagó sigue como deuda de su mes; lo pagado de más (o a un mes
