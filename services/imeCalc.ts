@@ -58,6 +58,12 @@ export interface ImeGuide {
   importe: number;
   /** Referencia del almacén (SISMED, Estrategia, Transferencias…); al IME van solo las de SISMED. */
   referencia?: string;
+  /**
+   * Lo que decidió quien registra o revisa: `true` entra al IME, `false` no. Sin decidir, entra
+   * si su referencia es SISMED (`countsForIme`). El sistema puede equivocarse con la referencia,
+   * así que se puede cambiar (pedido del usuario del 2026-12-02).
+   */
+  ime?: boolean;
 }
 
 export interface ImeExpense {
@@ -248,7 +254,7 @@ export const imeMonth = (prev: ImeBalances, input: ImeInputs, period: ImePeriod 
   const venta = sum(input.depositos, (d) => d.importe);
   const fondoSis = sum(input.fondos, (f) => f.sis);
   const fondoInterv = sum(input.fondos, (f) => f.interv);
-  const guias = sum(input.guias, (g) => g.importe);
+  const guias = sum(input.guias.filter(guideInIme), (g) => g.importe);
   const gastos = sum(input.gastos, (g) => g.importe);
 
   const block = (anterior: number, share: number, exoneracion: number, resta: number): ImeFundBlock => {
@@ -289,6 +295,11 @@ export const imeMonth = (prev: ImeBalances, input: ImeInputs, period: ImePeriod 
  */
 export const countsForIme = (guide: ImeGuide) =>
   guide.referencia === undefined || referenceGroup(guide.referencia) === "SISMED";
+
+/** ¿Entra al IME? Lo que se decidió a mano o, si no, su referencia. */
+export function guideInIme(guide: ImeGuide): boolean {
+  return guide.ime ?? countsForIme(guide);
+}
 
 // --- Periodos ------------------------------------------------------------------------------
 

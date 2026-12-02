@@ -5,8 +5,8 @@ import {
 } from "lucide-react";
 import { useModuleHeaderOverride } from "../contexts/ModuleHeaderContext";
 import {
-  applyDeposits, boletasUsadas, checkExpenses, imeMonth, issueFact, monthName, periodLabel, previousPeriod, round2, setDepositAmount, sumDeposits, ventasPorBoletas,
-  type ImeBoletas, type ImeDebt, type ImeDeposit, type ImeExpense, type ImeIssue, type ImePeriod,
+  applyDeposits, boletasUsadas, checkExpenses, guideInIme, imeMonth, issueFact, monthName, periodLabel, previousPeriod, round2, setDepositAmount, sumDeposits, ventasPorBoletas,
+  type ImeBoletas, type ImeDebt, type ImeDeposit, type ImeExpense, type ImeGuide, type ImeIssue, type ImePeriod,
 } from "../services/imeCalc";
 import type { ImeBookRegularization } from "../services/imeBookDebts";
 import { reviewMonth, dayLabel, momentLabel, type ImeLedger, type ImeMonthReview } from "../services/imeReview";
@@ -589,23 +589,15 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                 </Rows>
               </Block>
 
-              <Block title="Cálculo del saldo para gastos (10 %)">
-                <Rows>
-                  {sheet ? (
-                    <>
-                      <Row label="A) Saldo existente al mes anterior">{formatSoles(sheet.bloque10.anterior)}</Row>
-                      <Row label="B) Demanda (10 % de las ventas del mes)">{formatSoles(sheet.bloque10.demanda)}</Row>
-                      <Row label="C) Fondo entregado por el SIS (10 % del mes)">{formatSoles(sheet.bloque10.fondoSis)}</Row>
-                      <Row label="D) Fondo entregado por interv. sanitaria (10 % del mes)">{formatSoles(sheet.bloque10.fondoInterv)}</Row>
-                      <Row label="E) Valorización de exoneraciones en el mes">{formatSoles(sheet.bloque10.exoneracion)}</Row>
-                      <Row label="Fondo total disponible" strong>{formatSoles(sheet.bloque10.disponible)}</Row>
-                      <Row label="( − ) Gastos efectuados en el mes">{formatSoles(sheet.bloque10.resta)}</Row>
-                      <Row label="Saldo" total>{formatSoles(sheet.bloque10.saldo)}</Row>
-                    </>
-                  ) : <Row label="Saldo" total>{formatSoles(current?.balances.saldo10 ?? 0)}</Row>}
-                  <Row label="Saldo total (100 %)" grand>{formatSoles(sheet?.saldoTotal ?? ((current?.balances.saldo90 ?? 0) + (current?.balances.saldo10 ?? 0)))}</Row>
-                </Rows>
+              <Block title="Recursos que acredita la DISA">
+                <FormTable
+                  head={["Fecha y documento", "SIS", "Intv. sanit."]}
+                  rows={shownData!.fondos.map((f) => [`${dayLabel(f.fecha)} · ${f.documento}`, formatSoles(f.sis), formatSoles(f.interv)])}
+                  empty="La DISA no acreditó recursos este mes."
+                  total={["Total pagado por SIS y programas", formatSoles(sheet?.fondoSis ?? 0), formatSoles(sheet?.fondoInterv ?? 0)]}
+                />
               </Block>
+
             </div>
 
             <div className="divide-y divide-slate-300 border-t border-slate-300 lg:border-t-0">
@@ -639,20 +631,31 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                 />
               </Block>
 
-              <Block title="Recursos que acredita la DISA">
-                <FormTable
-                  head={["Fecha y documento", "SIS", "Intv. sanit."]}
-                  rows={shownData!.fondos.map((f) => [`${dayLabel(f.fecha)} · ${f.documento}`, formatSoles(f.sis), formatSoles(f.interv)])}
-                  empty="La DISA no acreditó recursos este mes."
-                  total={["Total pagado por SIS y programas", formatSoles(sheet?.fondoSis ?? 0), formatSoles(sheet?.fondoInterv ?? 0)]}
-                />
+              <Block title="Cálculo del saldo para gastos (10 %)">
+                <Rows>
+                  {sheet ? (
+                    <>
+                      <Row label="A) Saldo existente al mes anterior">{formatSoles(sheet.bloque10.anterior)}</Row>
+                      <Row label="B) Demanda (10 % de las ventas del mes)">{formatSoles(sheet.bloque10.demanda)}</Row>
+                      <Row label="C) Fondo entregado por el SIS (10 % del mes)">{formatSoles(sheet.bloque10.fondoSis)}</Row>
+                      <Row label="D) Fondo entregado por interv. sanitaria (10 % del mes)">{formatSoles(sheet.bloque10.fondoInterv)}</Row>
+                      <Row label="E) Valorización de exoneraciones en el mes">{formatSoles(sheet.bloque10.exoneracion)}</Row>
+                      <Row label="Fondo total disponible" strong>{formatSoles(sheet.bloque10.disponible)}</Row>
+                      <Row label="( − ) Gastos efectuados en el mes">{formatSoles(sheet.bloque10.resta)}</Row>
+                      <Row label="Saldo" total>{formatSoles(sheet.bloque10.saldo)}</Row>
+                    </>
+                  ) : <Row label="Saldo" total>{formatSoles(current?.balances.saldo10 ?? 0)}</Row>}
+                  <Row label="Saldo total (100 %)" grand>{formatSoles(sheet?.saldoTotal ?? ((current?.balances.saldo90 ?? 0) + (current?.balances.saldo10 ?? 0)))}</Row>
+                </Rows>
               </Block>
+
             </div>
           </div>
 
-          {/* Al escribir, los depósitos van a todo el ancho: sus casillas no caben en un tercio. */}
-          <div className={`grid grid-cols-1 divide-y divide-slate-300 border-t border-slate-300 lg:divide-x lg:divide-y-0 ${editable ? "lg:grid-cols-2" : "lg:grid-cols-3"}`}>
-            <div className={editable ? "lg:col-span-2" : ""}><Block title="Relación de depósitos al banco">
+          {/* Depósitos y abastecimiento lado a lado. Bienes y servicios con el 10 % no va: en el
+              libro nunca se usó (pedido del usuario del 2026-12-02). */}
+          <div className="grid grid-cols-1 divide-y divide-slate-300 border-t border-slate-300 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+            <Block title="Relación de depósitos al banco">
               <DocTable
                 head={["Fecha", "N° papeleta depósito", "Importe"]}
                 empty={book?.noVenta ? "No hubo venta." : "No depositó."}
@@ -676,34 +679,13 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                 }))}
               />
               <Notes items={notes.depositos} {...noteProps} />
-            </Block></div>
-            <Block title="Abastecimiento medicamentos">
-              <DocTable
-                head={["Fecha", "Guía de remisión", "Importe"]}
-                empty="No llegaron guías SISMED."
-                rows={(webData ? webData.sismed.guias : book?.guias ?? []).map((g, i) => ({ key: String(i), fecha: g.fecha, doc: g.numero, amount: g.importe }))}
-              />
             </Block>
-            <Block title="Bienes y servicios con el 10 % de ventas">
-              <DocTable
-                head={["Fecha", "Detalle y documento", "Importe"]}
-                empty="No hubo gastos."
+            <Block title="Abastecimiento medicamentos">
+              <GuideTable
+                guides={webData ? webData.sismed.guias : book?.guias ?? []}
                 editable={editable}
-                onAdd={editable ? () => edit((d) => ({ ...d, gastos: [...d.gastos, emptyExpense()] })) : undefined}
-                addLabel="Agregar gasto"
-                rows={shownData!.gastos.map((g, i) => ({
-                  key: String(i),
-                  fecha: g.fecha,
-                  doc: g.detalle,
-                  sub: editable ? <CellInput value={g.documento} onChange={(v) => setExpense(i, { documento: v })} placeholder="Boleta o factura" align="left" /> : <span className="text-[11.5px] text-slate-500">{g.documento}</span>,
-                  amount: g.importe,
-                  onFecha: (v) => setExpense(i, { fecha: v }),
-                  onDoc: (v) => setExpense(i, { detalle: v }),
-                  onAmount: (v) => setExpense(i, { importe: v }),
-                  onRemove: () => edit((x) => ({ ...x, gastos: x.gastos.filter((_, j) => j !== i) })),
-                }))}
+                onToggle={(i, ime) => edit((d) => ({ ...d, sismed: { ...d.sismed, guias: d.sismed.guias.map((g, j) => (j === i ? { ...g, ime } : g)) } }))}
               />
-              <Notes items={notes.gastos} {...noteProps} />
             </Block>
           </div>
 
@@ -906,6 +888,59 @@ const DocTable: React.FC<{
     {onAdd && <button type="button" onClick={onAdd} className="mx-4 my-2 inline-flex items-center gap-1.5 text-[13px] font-bold text-teal-700 hover:underline md:mx-5"><Plus className="h-4 w-4" />{addLabel}</button>}
   </div>
 );
+
+/**
+ * Las guías de ingreso del almacén del mes con su referencia. Entran al IME las SISMED; las demás
+ * se ven en gris. Al registrar o corregir se marca cuáles entran, por si la referencia engaña.
+ */
+const GuideTable: React.FC<{ guides: ImeGuide[]; editable: boolean; onToggle: (index: number, ime: boolean) => void }> = ({ guides, editable, onToggle }) => {
+  const total = round2(guides.filter(guideInIme).reduce((t, g) => t + g.importe, 0));
+  const withRef = guides.some((g) => g.referencia !== undefined);
+  return (
+    <div>
+      <table className="w-full text-[13px]">
+        <thead>
+          <tr className="border-b border-slate-200 text-[10.5px] font-black uppercase tracking-wider text-slate-400">
+            {editable && <th className="w-10 py-1.5 pl-4 text-left font-black md:pl-5"><span className="sr-only">Entra al IME</span></th>}
+            <th className={`py-1.5 pr-2 text-left font-black ${editable ? "" : "pl-4 md:pl-5"}`}>Fecha</th>
+            <th className="px-2 py-1.5 text-left font-black">Guía de remisión</th>
+            {withRef && <th className="px-2 py-1.5 text-left font-black">Referencia</th>}
+            <th className="py-1.5 pl-2 pr-4 text-right font-black md:pr-5">Importe</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {guides.length === 0 && <tr><td colSpan={5} className="px-4 py-2.5 text-slate-400 md:px-5">No llegaron guías del almacén este mes.</td></tr>}
+          {guides.map((g, i) => {
+            const inIme = guideInIme(g);
+            return (
+              <tr key={`${g.numero}-${i}`} className={inIme ? "" : "text-slate-400"}>
+                {editable && (
+                  <td className="py-2 pl-4 md:pl-5">
+                    <input type="checkbox" aria-label={`La guía ${g.numero} entra al IME`} checked={inIme} onChange={(e) => onToggle(i, e.target.checked)} className="h-4 w-4 accent-teal-600" />
+                  </td>
+                )}
+                <td className={`whitespace-nowrap py-2 pr-2 ${editable ? "" : "pl-4 md:pl-5"} ${inIme ? "text-slate-600" : ""}`}>{dayLabel(g.fecha)}</td>
+                <td className={`px-2 py-2 font-mono ${inIme ? "text-slate-800" : ""}`}>{g.numero}</td>
+                {withRef && (
+                  <td className="px-2 py-2">
+                    <span className={inIme ? "text-slate-700" : ""}>{g.referencia || "—"}</span>
+                    {!inIme && <span className="ml-1.5 rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-bold text-slate-500">no entra</span>}
+                  </td>
+                )}
+                <td className={`whitespace-nowrap py-2 pl-2 pr-4 text-right font-semibold tabular-nums md:pr-5 ${inIme ? "text-slate-900" : "line-through"}`}>{formatSoles(g.importe)}</td>
+              </tr>
+            );
+          })}
+          <tr className="h-[38px] bg-teal-50/70 font-black text-teal-900">
+            <td colSpan={(editable ? 1 : 0) + (withRef ? 3 : 2)} className="pl-4 md:pl-5">Importe total (guías SISMED)</td>
+            <td className="whitespace-nowrap pl-2 pr-4 text-right tabular-nums md:pr-5">{formatSoles(total)}</td>
+          </tr>
+        </tbody>
+      </table>
+      {editable && guides.length > 0 && <p className="px-4 py-2 text-[12px] text-slate-500 md:px-5">Marque solo las guías SISMED que llegaron. Las demás (Estrategia, Transferencias) no van al IME.</p>}
+    </div>
+  );
+};
 
 type Note = { key: string; level: "error" | "explain"; issue?: ImeIssue; text: string };
 

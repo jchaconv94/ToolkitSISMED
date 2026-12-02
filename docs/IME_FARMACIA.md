@@ -123,7 +123,14 @@ Dos niveles: **error** (hay que corregirlo para seguir) y **explicar** (puede pa
 
 El pie lleva «Atrás» y «Siguiente»; «Siguiente» no avanza mientras haya algo en rojo o en amarillo sin explicar, y dice por qué. La UNGET ve por mes quién falta, cuánto depositó cada uno, cuánto debe y desde hace cuántos meses, abre cada IME con sus explicaciones y lo **corrige** con el mismo asistente (o lo registra si falta).
 
-### 3.3 La revisión de la UNGET (`components/ImeReview.tsx`, 2026-12-02)
+### 3.3 El IME en pantalla: el formato del libro (`components/ImeReview.tsx`, 2026-12-02)
+
+**Vigente desde el 2026-12-02 (pedido del usuario: «no quiero cambiar demasiado… que se mantenga la manera de cómo se trabaja»).** El IME se ve, se registra y se corrige **con la forma de la hoja IME del libro (Anexo 06)**, para el responsable y para la UNGET: banda de título, casillas de microred, establecimiento, código y mes, y los bloques del libro con sus mismos nombres (boletas e importe de ventas, recetas, 90 %, recursos de la DISA, reembolsos, 10 % y saldo total, depósitos al banco y abastecimiento), con la deuda al pie. **Registrar** es escribir en las casillas (boletas, T6) después de leer el SISMED; **corregir** es tocar «Corregir» y escribir en las mismas casillas. Se rechazaron antes: el asistente por pasos para la UNGET, una página con cuatro comprobaciones de colores, pestañas y columna lateral («demasiado básico», «abarrotado»). El asistente por pasos ya no se usa (queda en `ImeWizard.tsx` por si se vuelve a él).
+
+- **Bienes y servicios con el 10 % no va** (pedido del usuario: «ya no lo usamos»): en el libro nunca se registró uno (hoja `DATOS BIENES Y SERVICIOS` vacía); servía para anotar compras pagadas con el 10 % de la venta, que bajaban el saldo del 10 %. El bloque del 10 % sigue, con «( − ) Gastos» en 0.
+- **Abastecimiento:** todas las guías de ingreso del almacén del mes, con su referencia (`MOVREFE`). Entran al IME las SISMED (`countsForIme`); las demás salen en gris, tachadas y «no entra». Al registrar o corregir se marca o desmarca cada una (`ime` de la guía, `guideInIme`), porque la referencia puede engañar. El total es el de las que entran.
+
+#### Antes: la revisión de la UNGET en página propia (reemplazada el mismo día)
 
 La lista del mes tiene una columna **«Revisar»** con lo que no cuadra (`reviewMonth` de `services/imeReview.ts`): «Depositó menos» / «No depositó», «Salto de boletas», «Cambio de serie», «Boletas repetidas», «Boletas no cuadran», «T6 fuera de fecha», «Depositó de más», «T6 con error», «T6 no suman» (meses del libro: sus T6 no dan lo que el libro dice que depositó) y cuántas explicaciones dio el responsable; el filtro «Con algo que revisar» y el indicador «Por revisar» los juntan.
 
