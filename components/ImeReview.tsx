@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import { useModuleHeaderOverride } from "../contexts/ModuleHeaderContext";
 import {
-  applyDeposits, boletasUsadas, checkExpenses, imeMonth, issueFact, monthName, periodLabel, previousPeriod, round2, sumDeposits, ventasPorBoletas,
+  applyDeposits, boletasUsadas, checkExpenses, imeMonth, issueFact, monthName, periodLabel, previousPeriod, round2, setDepositAmount, sumDeposits, ventasPorBoletas,
   type ImeBoletas, type ImeDebt, type ImeDeposit, type ImeExpense, type ImeIssue, type ImePeriod,
 } from "../services/imeCalc";
 import type { ImeBookRegularization } from "../services/imeBookDebts";
@@ -298,11 +298,11 @@ export interface ImeReviewProps {
   onBack: () => void;
   /** Después de guardar: volver a cargar los meses del establecimiento. */
   onSaved: () => Promise<void> | void;
-  /** La farmacia: abrir su asistente para corregir este mes. */
-  onCorrect?: () => void;
+  /** El IME del mes en la pantalla principal del responsable: sin flecha «volver» ni otros meses. */
+  embedded?: boolean;
 }
 
-export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, reports, supervisor, canEdit, onPeriod, nav, onBack, onSaved, onCorrect }) => {
+export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, reports, supervisor, canEdit, onPeriod, nav, onBack, onSaved, embedded = false }) => {
   const sorted = useMemo(() => [...reports].sort((a, b) => a.period.localeCompare(b.period)), [reports]);
   const current = sorted.find((r) => r.period === period) ?? null;
   const prevPresent = [...sorted].reverse().find((r) => r.period < period) ?? null;
@@ -311,7 +311,8 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
   const [draft, setDraft] = useState<ImeWebData | null>(null);
   const [reg, setReg] = useState<ImeBookRegularization | null | undefined>(undefined);
   const [dialog, setDialog] = useState<DialogState>(null);
-  const [reading, setReading] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [reading, setReading] = useState(() => embedded && canEdit && !reports.some((r) => r.period === period) && reports.some((r) => r.period === previousPeriod(period)));
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState<(() => void) | null>(null);
   const [usedElsewhere, setUsedElsewhere] = useState<Map<string, string>>(new Map());
@@ -323,7 +324,8 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
   const shown = shownData ? { period, data: shownData, balances: current?.balances ?? { saldo90: 0, saldo10: 0, reembolsoSis: 0, reembolsoInterv: 0, deudas: [] } } : null;
   const prev = shownBook ? prevPresent : prevExact;
 
-  const editable = supervisor && canEdit && Boolean(webData) && Boolean(prevExact);
+  // Se escribe en el mismo formato: al registrar un mes nuevo, o con «Corregir» en uno registrado.
+  const editable = canEdit && Boolean(webData) && Boolean(prevExact) && (editMode || (!current && draft !== null));
   const regEditable = supervisor && canEdit && Boolean(book);
   const dirty = (draft !== null && (!current || JSON.stringify(draft) !== JSON.stringify(current.data))) || reg !== undefined;
 
@@ -350,7 +352,7 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
   const reasons = useMemo(() => new Map((webData?.explicaciones ?? []).map((e) => [e.code, e.reason])), [webData]);
 
   const guard = useCallback((action: () => void) => (dirty ? setPending(() => action) : action()), [dirty]);
-  useModuleHeaderOverride({ title: `IME de ${periodLabel(period)}`, subtitle: site.name, onBack: () => guard(onBack) });
+  useModuleHeaderOverride(embedded ? null : { title: `IME de ${periodLabel(period)}`, subtitle: site.name, onBack: () => guard(onBack) });
 
   // Lo que puede pagar un T6: la venta del mes y lo que se debía al empezarlo.
   const startDebts = applyDeposits(prev?.balances.deudas ?? [], period, null, []).anteriores;
@@ -369,7 +371,10 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
       ? "Falta decir qué paga un T6."
       : allIssues.some((i) => i.level === "error")
         ? "Corrija lo que está en rojo."
-        : null;
+        // El responsable explica lo que no cuadra; la UNGET, al corregir, no tiene que hacerlo.
+        : !supervisor && allIssues.some((i) => i.level === "explain" && !reasons.get(i.code))
+          ? "Explique lo que está en amarillo."
+          : null;
 
   const save = async () => {
     if (!dirty || blocked || !current && !draft) return;
@@ -393,6 +398,7 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
       await onSaved();
       setDraft(null);
       setReg(undefined);
+      setEditMode(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "No se pudo guardar.");
     } finally {
@@ -442,42 +448,33 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
     );
   }
 
-  const navButton = "grid h-9 w-9 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30";
   // Las cifras del formato, como el libro: del mes de la web o del libro, desde el mes anterior.
   const sheet = shown && prev ? imeMonth(prev.balances, inputsOf(shown.data), period) : null;
-  const notes = shown && review ? sheetNotes(review, expenseIssues, reasons) : { boletas: [], depositos: [], gastos: [] };
+  const notes = shown && review ? sheetNotes(review, expenseIssues) : { boletas: [], depositos: [], gastos: [] };
+  const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+  const setRange = (i: number, patch: Partial<ImeBoletas["rangos"][number]>) => edit((d) => ({ ...d, boletas: { ...d.boletas, rangos: d.boletas.rangos.map((r, j) => (j === i ? { ...r, ...patch } : r)) } }));
+  const setDeposit = (i: number, patch: Partial<ImeDeposit>) => edit((d) => ({ ...d, depositos: d.depositos.map((x, j) => (j === i ? { ...x, ...patch } : x)) }));
+  const setExpense = (i: number, patch: Partial<ImeExpense>) => edit((d) => ({ ...d, gastos: d.gastos.map((x, j) => (j === i ? { ...x, ...patch } : x)) }));
+  const newDeposit = (): ImeDeposit => ({ fecha: "", numero: "", importe: 0, ...(hadSales || payOptions.length === 0 ? {} : { paga: payOptions.length === 1 ? [{ period: payOptions[0].period, amount: 0 }] : [] }) });
+  const explain = (issue: ImeIssue, reason: string) => edit((d) => ({
+    ...d,
+    explicaciones: [...d.explicaciones.filter((e) => e.code !== issue.code), ...(reason ? [{ code: issue.code, message: issueFact(issue), reason }] : [])],
+  }));
+  const noteProps = { reasons, onExplain: editable && !supervisor ? explain : undefined };
+  const int = (v: string) => Math.max(0, Math.floor(Number(v.replace(/\D/g, "")) || 0));
+  const signer = current?.correctedBy ? `${book ? "Regularizado" : "Corregido"} por ${current.correctedByName || current.correctedBy} ${momentLabel(current.correctedAt)}` : "";
 
   return (
     <div className="space-y-3 pb-28 md:pb-6">
-      {/* Solo para moverse: el mes y, en la UNGET, el establecimiento anterior y siguiente. */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
-          <button type="button" aria-label="Mes anterior" disabled={at <= 0} onClick={() => guard(() => onPeriod(periods[at - 1]))} className={navButton}><ChevronLeft className="h-5 w-5" /></button>
-          <CustomSelect size="sm" ariaLabel="Mes" containerClassName="w-40" value={period} onChange={(p) => guard(() => onPeriod(p))} options={monthOptions} searchable />
-          <button type="button" aria-label="Mes siguiente" disabled={at >= periods.length - 1} onClick={() => guard(() => onPeriod(periods[at + 1]))} className={navButton}><ChevronRight className="h-5 w-5" /></button>
-        </div>
-        {nav && (
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
-            <button type="button" aria-label="Establecimiento anterior" disabled={!nav.prev} onClick={() => nav.prev && guard(nav.prev)} className={navButton}><ChevronLeft className="h-5 w-5" /></button>
-            <span className="px-1 text-[13px] font-bold tabular-nums text-slate-600">{nav.label}</span>
-            <button type="button" aria-label="Establecimiento siguiente" disabled={!nav.next} onClick={() => nav.next && guard(nav.next)} className={navButton}><ChevronRight className="h-5 w-5" /></button>
-          </div>
-        )}
-        <span className="text-[12.5px] text-slate-500">{current?.source === "web" ? meta.join(" · ") : [status.label, ...meta.filter((m) => !m.startsWith("Importado"))].join(" · ")}</span>
-        {!supervisor && canEdit && current?.source === "web" && onCorrect && (
-          <button type="button" onClick={onCorrect} className="ml-auto inline-flex h-10 items-center gap-2 rounded-xl bg-teal-600 px-4 text-[14px] font-bold text-white hover:bg-teal-700"><Pencil className="h-4 w-4" />Corregir</button>
-        )}
-      </div>
-
       {!shown ? (
         <section className="rounded-2xl border border-slate-200 bg-white px-6 py-10 text-center shadow-sm">
           <ClipboardList className="mx-auto h-8 w-8 text-slate-300" />
           <p className="mt-3 text-[17px] font-black text-slate-900">Todavía no está el IME de {periodLabel(period)}</p>
           {!prevExact ? (
             <p className="mt-1 text-[14px] text-slate-600">Primero tiene que estar el de {periodLabel(previousPeriod(period))}, para que los saldos sigan desde ahí.</p>
-          ) : supervisor && canEdit ? (
+          ) : canEdit ? (
             <>
-              <p className="mx-auto mt-1 max-w-md text-[14px] text-slate-600">Puede registrarlo con los archivos del SISMED del establecimiento.</p>
+              <p className="mx-auto mt-1 max-w-md text-[14px] text-slate-600">La venta, las recetas y las guías se leen del SISMED del establecimiento.</p>
               <button type="button" onClick={() => setReading(true)} className="mt-4 inline-flex h-11 items-center gap-2 rounded-xl bg-teal-600 px-5 text-[14px] font-bold text-white hover:bg-teal-700"><Database className="h-4 w-4" />Leer el SISMED y registrarlo</button>
             </>
           ) : (
@@ -485,179 +482,235 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
           )}
         </section>
       ) : (
-        /* El IME, como la hoja IME del libro INFOSISMED (Anexo 06): mismos bloques y mismo orden. */
+        /* El IME, como la hoja IME del libro INFOSISMED (Anexo 06): mismos bloques, mismo orden. */
         <article className="overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm">
-          <header className="grid grid-cols-1 gap-3 border-b border-slate-300 p-4 md:grid-cols-[1fr_auto_1fr] md:items-center md:p-5">
-            <div className="text-[12.5px] text-slate-500">
-              <p>Red · Microred</p>
-              <p className="font-bold text-slate-800">{site.microred || "—"}</p>
+          <header className="flex flex-wrap items-center gap-3 bg-slate-800 px-4 py-3 text-white md:px-5">
+            <div className="min-w-0 flex-1">
+              <p className="text-[10.5px] font-black uppercase tracking-[0.2em] text-teal-300">Anexo N° 06 · SISMED - IME</p>
+              <p className="text-[15px] font-black leading-tight md:text-[16px]">Informe de Movimiento Económico</p>
+              <p className="text-[12px] text-slate-400">Centros y puestos de salud</p>
             </div>
-            <div className="text-center">
-              <p className="text-[11px] font-black uppercase tracking-widest text-slate-500">Anexo N° 06</p>
-              <p className="text-[15px] font-black text-slate-900">SISMED - IME</p>
-              <p className="text-[12px] text-slate-500">Informe de Movimiento Económico</p>
-            </div>
-            <div className="text-[12.5px] text-slate-500 md:text-right">
-              <p>Mes y año</p>
-              <p className="font-bold capitalize text-slate-800">{periodLabel(period)}</p>
-            </div>
-            <div className="md:col-span-3">
-              <p className="text-[12.5px] text-slate-500">Nombre del establecimiento de salud · Código</p>
-              <p className="text-[17px] font-black text-slate-900">{site.name} <span className="font-mono text-[14px] font-bold text-slate-600">{site.code}</span></p>
-            </div>
+            {nav && (
+              <div className="flex items-center gap-0.5 rounded-xl bg-white/10 p-1">
+                <button type="button" aria-label="Establecimiento anterior" disabled={!nav.prev} onClick={() => nav.prev && guard(nav.prev)} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
+                <span className="px-1.5 text-[12.5px] font-bold tabular-nums text-slate-200">{nav.label}</span>
+                <button type="button" aria-label="Establecimiento siguiente" disabled={!nav.next} onClick={() => nav.next && guard(nav.next)} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-white/10 disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
+              </div>
+            )}
           </header>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 lg:divide-x lg:divide-slate-200">
-            <div className="divide-y divide-slate-200">
-              <Box
-                title="Salidas por venta o exoneración del mes (boletas de venta)"
-                action={editable && hadSales ? <EditLink label="Corregir" onClick={() => setDialog({ kind: "boletas" })} /> : undefined}
-              >
-                <div className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
-                  <div>
-                    {webData
-                      ? (webData.boletas.rangos.length ? webData.boletas.rangos : [{ serie: "", del: 0, al: 0 }]).map((r, i) => (
+          {/* Los datos del establecimiento, en casillas como el formato; el mes es una casilla más. */}
+          <div className="grid grid-cols-2 border-b border-slate-300 md:grid-cols-[1.1fr_2fr_0.8fr_1.4fr]">
+            <Cell label="Microred">{site.microred || "—"}</Cell>
+            <Cell label="Establecimiento de salud" className="max-md:col-span-2 max-md:order-first">{site.name}</Cell>
+            <Cell label="Código"><span className="font-mono">{site.code}</span></Cell>
+            <Cell label="Mes y año" last>
+              {embedded ? capital(periodLabel(period)) : (
+                <div className="-my-1 flex items-center gap-1">
+                  <button type="button" aria-label="Mes anterior" disabled={at <= 0} onClick={() => guard(() => onPeriod(periods[at - 1]))} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
+                  <CustomSelect size="sm" ariaLabel="Mes" containerClassName="min-w-0 flex-1" value={period} onChange={(p) => guard(() => onPeriod(p))} options={monthOptions.map((o) => ({ ...o, label: capital(o.label) }))} searchable />
+                  <button type="button" aria-label="Mes siguiente" disabled={at >= periods.length - 1} onClick={() => guard(() => onPeriod(periods[at + 1]))} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
+                </div>
+              )}
+            </Cell>
+          </div>
+
+          {/* Quién lo registró y qué se puede hacer. */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-300 bg-slate-50 px-4 py-2.5 text-[12.5px] text-slate-500 md:px-5">
+            <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11.5px] font-black ${STATUS_STYLE[status.tone]}`}>{status.label}</span>
+            {current?.source === "web" && <span>Registrado por {current.createdByName || current.updatedByName} {momentLabel(current.createdAt || current.updatedAt)}</span>}
+            {signer && <span>· {signer}</span>}
+            {!current && <span>Escriba las boletas, los T6 y los gastos; lo demás viene del SISMED.</span>}
+            <span className="ml-auto flex items-center gap-2">
+              {webData && current && canEdit && prevExact && !editMode && (
+                <button type="button" onClick={() => setEditMode(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 text-[13px] font-bold text-white hover:bg-teal-700"><Pencil className="h-3.5 w-3.5" />Corregir</button>
+              )}
+              {editable && current && <span className="font-bold text-teal-700">Corrigiendo: cambie lo que haga falta y guarde abajo.</span>}
+              {editable && <button type="button" onClick={() => setReading(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-[13px] font-bold text-slate-700 hover:border-teal-400"><Database className="h-3.5 w-3.5" />Volver a leer el SISMED</button>}
+              {regEditable && <button type="button" onClick={() => setDialog({ kind: "regularizar" })} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 text-[13px] font-bold text-white hover:bg-teal-700"><Pencil className="h-3.5 w-3.5" />Regularizar deudas</button>}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 lg:divide-x lg:divide-slate-300">
+            <div className="divide-y divide-slate-300">
+              <Block title="Salidas por venta o exoneración del mes (boletas de venta)">
+                <div className="grid grid-cols-1 sm:grid-cols-2 sm:divide-x sm:divide-slate-200">
+                  <Rows>
+                    {webData ? (
+                      <>
+                        {(webData.boletas.rangos.length ? webData.boletas.rangos : [{ serie: "", del: 0, al: 0 }]).map((r, i) => (
                           <React.Fragment key={i}>
-                            <Line label="Serie" value={r.serie || "—"} mono />
-                            <Line label="Del" value={r.del || "—"} mono />
-                            <Line label="Al" value={r.al || "—"} mono />
+                            <Row label="Serie">{editable ? <CellInput value={r.serie} onChange={(v) => setRange(i, { serie: v.trim() })} /> : <span className="font-mono">{r.serie || "—"}</span>}</Row>
+                            <Row label="Del">{editable ? <CellInput value={r.del ? String(r.del) : ""} onChange={(v) => setRange(i, { del: int(v) })} /> : <span className="font-mono">{r.del || "—"}</span>}</Row>
+                            <Row label="Al">{editable ? <CellInput value={r.al ? String(r.al) : ""} onChange={(v) => setRange(i, { al: int(v) })} placeholder="Última boleta" /> : <span className="font-mono">{r.al || "—"}</span>}</Row>
                           </React.Fragment>
-                        ))
-                      : <><Line label="Serie" value={book!.boletas.serie || "—"} mono /><Line label="Del" value={book!.boletas.del || "—"} mono /><Line label="Al" value={book!.boletas.al || "—"} mono /></>}
-                    <Line label="Demanda" value={webData ? ventasPorBoletas(webData.boletas) : book!.boletas.demanda} />
-                    <Line label="Exonerados / anulados" value={webData ? webData.boletas.anuladas : book!.boletas.anuladas} />
-                  </div>
+                        ))}
+                        <Row label="Demanda">{ventasPorBoletas(webData.boletas)}</Row>
+                        <Row label="Exonerados / anulados">{editable ? <CellInput value={webData.boletas.anuladas ? String(webData.boletas.anuladas) : ""} onChange={(v) => edit((d) => ({ ...d, boletas: { ...d.boletas, anuladas: int(v) } }))} placeholder="0" /> : webData.boletas.anuladas}</Row>
+                      </>
+                    ) : (
+                      <>
+                        <Row label="Serie"><span className="font-mono">{book!.boletas.serie || "—"}</span></Row>
+                        <Row label="Del"><span className="font-mono">{book!.boletas.del || "—"}</span></Row>
+                        <Row label="Al"><span className="font-mono">{book!.boletas.al || "—"}</span></Row>
+                        <Row label="Demanda">{book!.boletas.demanda}</Row>
+                        <Row label="Exonerados / anulados">{book!.boletas.anuladas}</Row>
+                      </>
+                    )}
+                  </Rows>
                   <div>
-                    <p className="pt-2 text-[11px] font-black uppercase tracking-wider text-slate-400">Importe total de ventas en el mes</p>
-                    <Line label="Venta" value={formatSoles(sheet?.venta ?? (webData ? sumDeposits(webData.depositos) : book!.venta))} />
-                    <Line label="SIS" value={formatSoles(sheet?.fondoSis ?? 0)} />
-                    <Line label="Interv. sanit." value={formatSoles(sheet?.fondoInterv ?? 0)} />
-                    <Line label="Externas" value={book ? book.boletas.externas : 0} />
+                    <p className="bg-slate-50 px-4 py-1.5 text-[10.5px] font-black uppercase tracking-wider text-slate-500 max-sm:border-t max-sm:border-slate-200">Importe total de ventas en el mes</p>
+                    <Rows>
+                      <Row label="Venta">{formatSoles(sheet?.venta ?? (webData ? sumDeposits(webData.depositos) : book!.venta))}</Row>
+                      <Row label="SIS">{formatSoles(sheet?.fondoSis ?? 0)}</Row>
+                      <Row label="Interv. sanit.">{formatSoles(sheet?.fondoInterv ?? 0)}</Row>
+                      <Row label="Externas">{book ? book.boletas.externas : 0}</Row>
+                      {webData && <Row label="Ventas en el SISMED">{webData.sismed.ventas} · {formatSoles(webData.sismed.venta)}</Row>}
+                    </Rows>
                   </div>
                 </div>
-                <Notes items={notes.boletas} />
-              </Box>
+                <Notes items={notes.boletas} {...noteProps} />
+              </Block>
 
-              <Box title="Cálculo del saldo para compra de medicamentos (90 %)">
-                {sheet ? (
-                  <>
-                    <Line label="A) Saldo existente al mes anterior" value={formatSoles(sheet.bloque90.anterior)} />
-                    <Line label="B) Demanda (90 % de las ventas del mes)" value={formatSoles(sheet.bloque90.demanda)} />
-                    <Line label="C) Fondo entregado por el SIS (90 % del mes)" value={formatSoles(sheet.bloque90.fondoSis)} />
-                    <Line label="D) Fondo entregado por interv. sanitaria (90 % del mes)" value={formatSoles(sheet.bloque90.fondoInterv)} />
-                    <Line label="E) Valorización de exoneraciones en el mes" value={formatSoles(sheet.bloque90.exoneracion)} />
-                    <Line label="Fondo total disponible" value={formatSoles(sheet.bloque90.disponible)} strong />
-                    <Line label="( − ) Valor del abastecimiento del mes" value={formatSoles(sheet.bloque90.resta)} />
-                    <Line label="Saldo" value={formatSoles(sheet.bloque90.saldo)} strong />
-                  </>
-                ) : <Line label="Saldo" value={formatSoles(current?.balances.saldo90 ?? 0)} strong />}
-              </Box>
+              <Block title="Cálculo del saldo para compra de medicamentos (90 %)">
+                <Rows>
+                  {sheet ? (
+                    <>
+                      <Row label="A) Saldo existente al mes anterior">{formatSoles(sheet.bloque90.anterior)}</Row>
+                      <Row label="B) Demanda (90 % de las ventas del mes)">{formatSoles(sheet.bloque90.demanda)}</Row>
+                      <Row label="C) Fondo entregado por el SIS (90 % del mes)">{formatSoles(sheet.bloque90.fondoSis)}</Row>
+                      <Row label="D) Fondo entregado por interv. sanitaria (90 % del mes)">{formatSoles(sheet.bloque90.fondoInterv)}</Row>
+                      <Row label="E) Valorización de exoneraciones en el mes">{formatSoles(sheet.bloque90.exoneracion)}</Row>
+                      <Row label="Fondo total disponible" strong>{formatSoles(sheet.bloque90.disponible)}</Row>
+                      <Row label="( − ) Valor del abastecimiento del mes">{formatSoles(sheet.bloque90.resta)}</Row>
+                      <Row label="Saldo" total>{formatSoles(sheet.bloque90.saldo)}</Row>
+                    </>
+                  ) : <Row label="Saldo" total>{formatSoles(current?.balances.saldo90 ?? 0)}</Row>}
+                </Rows>
+              </Block>
 
-              <Box title="Cálculo del saldo para gastos (10 %)">
-                {sheet ? (
-                  <>
-                    <Line label="A) Saldo existente al mes anterior" value={formatSoles(sheet.bloque10.anterior)} />
-                    <Line label="B) Demanda (10 % de las ventas del mes)" value={formatSoles(sheet.bloque10.demanda)} />
-                    <Line label="C) Fondo entregado por el SIS (10 % del mes)" value={formatSoles(sheet.bloque10.fondoSis)} />
-                    <Line label="D) Fondo entregado por interv. sanitaria (10 % del mes)" value={formatSoles(sheet.bloque10.fondoInterv)} />
-                    <Line label="E) Valorización de exoneraciones en el mes" value={formatSoles(sheet.bloque10.exoneracion)} />
-                    <Line label="Fondo total disponible" value={formatSoles(sheet.bloque10.disponible)} strong />
-                    <Line label="( − ) Gastos efectuados en el mes" value={formatSoles(sheet.bloque10.resta)} />
-                    <Line label="Saldo" value={formatSoles(sheet.bloque10.saldo)} strong />
-                  </>
-                ) : <Line label="Saldo" value={formatSoles(current?.balances.saldo10 ?? 0)} strong />}
-                <div className="mt-1 border-t-2 border-slate-300"><Line label="Saldo total (100 %)" value={formatSoles(sheet?.saldoTotal ?? ((current?.balances.saldo90 ?? 0) + (current?.balances.saldo10 ?? 0)))} strong /></div>
-              </Box>
+              <Block title="Cálculo del saldo para gastos (10 %)">
+                <Rows>
+                  {sheet ? (
+                    <>
+                      <Row label="A) Saldo existente al mes anterior">{formatSoles(sheet.bloque10.anterior)}</Row>
+                      <Row label="B) Demanda (10 % de las ventas del mes)">{formatSoles(sheet.bloque10.demanda)}</Row>
+                      <Row label="C) Fondo entregado por el SIS (10 % del mes)">{formatSoles(sheet.bloque10.fondoSis)}</Row>
+                      <Row label="D) Fondo entregado por interv. sanitaria (10 % del mes)">{formatSoles(sheet.bloque10.fondoInterv)}</Row>
+                      <Row label="E) Valorización de exoneraciones en el mes">{formatSoles(sheet.bloque10.exoneracion)}</Row>
+                      <Row label="Fondo total disponible" strong>{formatSoles(sheet.bloque10.disponible)}</Row>
+                      <Row label="( − ) Gastos efectuados en el mes">{formatSoles(sheet.bloque10.resta)}</Row>
+                      <Row label="Saldo" total>{formatSoles(sheet.bloque10.saldo)}</Row>
+                    </>
+                  ) : <Row label="Saldo" total>{formatSoles(current?.balances.saldo10 ?? 0)}</Row>}
+                  <Row label="Saldo total (100 %)" grand>{formatSoles(sheet?.saldoTotal ?? ((current?.balances.saldo90 ?? 0) + (current?.balances.saldo10 ?? 0)))}</Row>
+                </Rows>
+              </Block>
             </div>
 
-            <div className="divide-y divide-slate-200 border-t border-slate-200 lg:border-t-0">
-              <Box
-                title="N° de recetas del mes por componente"
-                action={editable ? <EditLink label="Volver a leer el SISMED" onClick={() => setReading(true)} /> : undefined}
-              >
-                <Grid
+            <div className="divide-y divide-slate-300 border-t border-slate-300 lg:border-t-0">
+              <Block title="N° de recetas del mes por componente">
+                <FormTable
                   head={["", "Emitidas", "Dispensadas"]}
                   rows={(() => {
                     const e = webData ? webData.sismed.recetas : book!.emitidas;
                     const d = webData ? webData.sismed.recetas : book!.dispensadas;
                     return [
-                      ["N° de recetas por demanda", e.demanda, d.demanda],
-                      ["N° de recetas por SIS", e.sis, d.sis],
-                      ["N° de recetas por intervenciones sanitarias", e.interv, d.interv],
-                      ["N° de recetas por exoneraciones", e.exoneraciones, d.exoneraciones],
-                      ["N° de recetas por donaciones", e.donaciones, d.donaciones],
+                      ["Por demanda", e.demanda, d.demanda],
+                      ["Por SIS", e.sis, d.sis],
+                      ["Por intervenciones sanitarias", e.interv, d.interv],
+                      ["Por exoneraciones", e.exoneraciones, d.exoneraciones],
+                      ["Por donaciones", e.donaciones, d.donaciones],
                     ];
                   })()}
                 />
-              </Box>
+              </Block>
 
-              <Box title="Cálculo de reembolsos">
-                <Grid
+              <Block title="Cálculo de reembolsos">
+                <FormTable
                   head={["Criterios", "SIS", "Intv. sanit."]}
                   rows={sheet ? [
                     ["A) Reembolso pendiente del mes anterior", formatSoles(sheet.reembolsoSis.anterior), formatSoles(sheet.reembolsoInterv.anterior)],
                     ["B) Consumos valorados del mes (formato ICI)", formatSoles(sheet.reembolsoSis.consumo), formatSoles(sheet.reembolsoInterv.consumo)],
                     ["Total de reembolso pendiente", formatSoles(sheet.reembolsoSis.total), formatSoles(sheet.reembolsoInterv.total)],
                     ["( − ) Fondo entregado en el mes", formatSoles(sheet.reembolsoSis.entregado), formatSoles(sheet.reembolsoInterv.entregado)],
-                    ["Saldo de deuda al final del mes", formatSoles(sheet.reembolsoSis.saldo), formatSoles(sheet.reembolsoInterv.saldo)],
-                  ] : [["Saldo de deuda al final del mes", formatSoles(current?.balances.reembolsoSis ?? 0), formatSoles(current?.balances.reembolsoInterv ?? 0)]]}
+                  ] : []}
+                  total={["Saldo de deuda al final del mes", formatSoles(sheet?.reembolsoSis.saldo ?? current?.balances.reembolsoSis ?? 0), formatSoles(sheet?.reembolsoInterv.saldo ?? current?.balances.reembolsoInterv ?? 0)]}
                 />
-                <p className="mt-3 text-[11px] font-black uppercase tracking-wider text-slate-400">Recursos que acredita la DISA</p>
-                <Grid
-                  head={["Fecha · documento", "SIS", "Intv. sanit."]}
-                  rows={[
-                    ...shownData!.fondos.map((f) => [`${dayLabel(f.fecha)} · ${f.documento}`, formatSoles(f.sis), formatSoles(f.interv)] as [string, string, string]),
-                    ["Total pagado por SIS y programas", formatSoles(sheet?.fondoSis ?? 0), formatSoles(sheet?.fondoInterv ?? 0)],
-                  ]}
+              </Block>
+
+              <Block title="Recursos que acredita la DISA">
+                <FormTable
+                  head={["Fecha y documento", "SIS", "Intv. sanit."]}
+                  rows={shownData!.fondos.map((f) => [`${dayLabel(f.fecha)} · ${f.documento}`, formatSoles(f.sis), formatSoles(f.interv)])}
+                  empty="La DISA no acreditó recursos este mes."
+                  total={["Total pagado por SIS y programas", formatSoles(sheet?.fondoSis ?? 0), formatSoles(sheet?.fondoInterv ?? 0)]}
                 />
-              </Box>
+              </Block>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 border-t border-slate-300 lg:grid-cols-3 lg:divide-x lg:divide-slate-200">
-            <Box
-              title="Relación de depósitos al banco"
-              action={editable ? <EditLink label="Agregar T6" onClick={() => setDialog({ kind: "t6", index: null })} /> : undefined}
-            >
-              <ListTable
+          {/* Al escribir, los depósitos van a todo el ancho: sus casillas no caben en un tercio. */}
+          <div className={`grid grid-cols-1 divide-y divide-slate-300 border-t border-slate-300 lg:divide-x lg:divide-y-0 ${editable ? "lg:grid-cols-2" : "lg:grid-cols-3"}`}>
+            <div className={editable ? "lg:col-span-2" : ""}><Block title="Relación de depósitos al banco">
+              <DocTable
                 head={["Fecha", "N° papeleta depósito", "Importe"]}
-                empty={book?.noVenta ? "No hubo venta" : "No depositó"}
+                empty={book?.noVenta ? "No hubo venta." : "No depositó."}
+                editable={editable}
+                onAdd={editable ? () => edit((d) => ({ ...d, depositos: [...d.depositos, newDeposit()] })) : undefined}
+                addLabel="Agregar T6"
                 rows={shownData!.depositos.map((d, i) => ({
-                  key: `${d.numero}-${i}`,
-                  cells: [dayLabel(d.fecha), <span key="n"><span className="font-mono">{d.numero || "—"}</span>{webData && paysNote(d, period) && <span className="block text-[11.5px] text-slate-500">{paysNote(d, period)}</span>}</span>],
+                  key: String(i),
+                  fecha: d.fecha,
+                  doc: d.numero,
                   amount: d.importe,
-                  onClick: editable ? () => setDialog({ kind: "t6", index: i }) : undefined,
+                  sub: webData && payOptions.length > 1 ? (
+                    <button type="button" disabled={!editable} onClick={() => setDialog({ kind: "t6", index: i })} className={`text-left text-[11.5px] ${d.paga && d.paga.length === 0 ? "font-bold text-red-700" : "text-slate-500"} ${editable ? "font-semibold text-teal-700 hover:underline" : ""}`}>
+                      {paysNote(d, period, monthName(period))}{editable ? " ▾" : ""}
+                    </button>
+                  ) : null,
+                  onFecha: (v) => setDeposit(i, { fecha: v }),
+                  onDoc: (v) => setDeposit(i, { numero: v.replace(/\s/g, "") }),
+                  onAmount: (v) => edit((x) => ({ ...x, depositos: x.depositos.map((y, j) => (j === i ? setDepositAmount(y, v) : y)) })),
+                  onRemove: () => edit((x) => ({ ...x, depositos: x.depositos.filter((_, j) => j !== i) })),
                 }))}
               />
-              <Notes items={notes.depositos} />
-            </Box>
-            <Box title="Abastecimiento medicamentos">
-              <ListTable
+              <Notes items={notes.depositos} {...noteProps} />
+            </Block></div>
+            <Block title="Abastecimiento medicamentos">
+              <DocTable
                 head={["Fecha", "Guía de remisión", "Importe"]}
-                empty="Sin guías"
-                rows={(webData ? webData.sismed.guias : book?.guias ?? []).map((g, i) => ({ key: `${g.numero}-${i}`, cells: [dayLabel(g.fecha), <span key="n" className="font-mono">{g.numero}</span>], amount: g.importe }))}
+                empty="No llegaron guías SISMED."
+                rows={(webData ? webData.sismed.guias : book?.guias ?? []).map((g, i) => ({ key: String(i), fecha: g.fecha, doc: g.numero, amount: g.importe }))}
               />
-            </Box>
-            <Box
-              title="Bienes y servicios financiados con el 10 %"
-              action={editable ? <EditLink label="Agregar" onClick={() => setDialog({ kind: "gasto", index: null })} /> : undefined}
-            >
-              <ListTable
-                head={["Fecha", "Detalle del gasto", "Importe"]}
-                empty="Sin gastos"
-                rows={shownData!.gastos.map((g, i) => ({ key: String(i), cells: [dayLabel(g.fecha), <span key="d">{g.detalle}<span className="block text-[11.5px] text-slate-500">{g.documento}</span></span>], amount: g.importe, onClick: editable ? () => setDialog({ kind: "gasto", index: i }) : undefined }))}
+            </Block>
+            <Block title="Bienes y servicios con el 10 % de ventas">
+              <DocTable
+                head={["Fecha", "Detalle y documento", "Importe"]}
+                empty="No hubo gastos."
+                editable={editable}
+                onAdd={editable ? () => edit((d) => ({ ...d, gastos: [...d.gastos, emptyExpense()] })) : undefined}
+                addLabel="Agregar gasto"
+                rows={shownData!.gastos.map((g, i) => ({
+                  key: String(i),
+                  fecha: g.fecha,
+                  doc: g.detalle,
+                  sub: editable ? <CellInput value={g.documento} onChange={(v) => setExpense(i, { documento: v })} placeholder="Boleta o factura" align="left" /> : <span className="text-[11.5px] text-slate-500">{g.documento}</span>,
+                  amount: g.importe,
+                  onFecha: (v) => setExpense(i, { fecha: v }),
+                  onDoc: (v) => setExpense(i, { detalle: v }),
+                  onAmount: (v) => setExpense(i, { importe: v }),
+                  onRemove: () => edit((x) => ({ ...x, gastos: x.gastos.filter((_, j) => j !== i) })),
+                }))}
               />
-              <Notes items={notes.gastos} />
-            </Box>
+              <Notes items={notes.gastos} {...noteProps} />
+            </Block>
           </div>
 
-          {/* La deuda y la regularización, como el libro las escribe al pie. */}
+          {/* La deuda y la regularización, al pie, como las escribe el libro. */}
           {ledger && (
-            <footer className="flex flex-wrap items-start gap-3 border-t border-slate-300 bg-slate-50 px-4 py-3 text-[13.5px] md:px-5">
-              <div className="min-w-0 flex-1 space-y-1 text-slate-700">
-                {debtLines(ledger, period, book, shownBook).map((line, i) => <p key={i} className={line.tone === "danger" ? "font-bold text-red-700" : ""}>{line.text}</p>)}
-              </div>
-              {regEditable && <EditLink label="Regularizar" onClick={() => setDialog({ kind: "regularizar" })} />}
+            <footer className="space-y-0.5 border-t border-slate-300 bg-slate-50 px-4 py-3 text-[13.5px] text-slate-700 md:px-5">
+              {debtLines(ledger, period, book, shownBook).map((line, i) => <p key={i} className={line.tone === "danger" ? "font-bold text-red-700" : ""}>{line.text}</p>)}
             </footer>
           )}
         </article>
@@ -667,9 +720,9 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
         <ModuleFooterPortal>
           <div className="flex items-center gap-3 border-t border-slate-200 bg-white px-4 py-3 md:px-6">
             <p className={`min-w-0 flex-1 text-[13.5px] font-semibold ${blocked ? "text-amber-700" : "text-slate-600"}`}>{blocked ?? "Cambios sin guardar"}</p>
-            <button type="button" disabled={saving} onClick={() => { setDraft(null); setReg(undefined); }} className={dialogSecondaryButton}>Descartar</button>
+            <button type="button" disabled={saving} onClick={() => { setDraft(null); setReg(undefined); setEditMode(false); }} className={dialogSecondaryButton}>Descartar</button>
             <button type="button" disabled={saving || Boolean(blocked)} onClick={() => void save()} className="inline-flex h-11 items-center gap-2 rounded-xl bg-teal-600 px-5 text-sm font-bold text-white hover:bg-teal-700 disabled:opacity-50">
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{current ? (book ? "Guardar regularización" : "Guardar corrección") : "Registrar IME"}
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}{current ? (book ? "Guardar regularización" : "Guardar corrección") : "Guardar IME"}
             </button>
           </div>
         </ModuleFooterPortal>
@@ -731,83 +784,171 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
 };
 
 
-/** Un bloque del formato, con su título en una banda gris como en el libro. */
-const Box: React.FC<{ title: string; action?: React.ReactNode; children: React.ReactNode }> = ({ title, action, children }) => (
-  <section className="px-4 py-3 md:px-5">
-    <div className="mb-1 flex items-center gap-3 border-b border-slate-200 pb-1.5">
-      <h3 className="min-w-0 flex-1 text-[11.5px] font-black uppercase tracking-wider text-slate-500">{title}</h3>
-      {action}
-    </div>
+const STATUS_STYLE: Record<Tone, string> = {
+  success: "bg-emerald-100 text-emerald-800", warning: "bg-amber-100 text-amber-800", info: "bg-teal-100 text-teal-800", neutral: "bg-slate-200 text-slate-700",
+  serious: "bg-orange-100 text-orange-800", danger: "bg-red-100 text-red-800", notice: "bg-violet-100 text-violet-800", locked: "bg-slate-800 text-white",
+};
+
+/** Una casilla de la cabecera del formato: etiqueta pequeña y el dato. */
+const Cell: React.FC<{ label: string; children: React.ReactNode; className?: string; last?: boolean }> = ({ label, children, className = "", last }) => (
+  <div className={`min-w-0 border-slate-300 px-4 py-2.5 max-md:border-b md:px-5 ${last ? "" : "md:border-r"} ${className}`}>
+    <p className="text-[10.5px] font-black uppercase tracking-wider text-slate-400">{label}</p>
+    <div className="mt-0.5 truncate text-[14.5px] font-bold text-slate-900">{children}</div>
+  </div>
+);
+
+/** Un bloque del formato con su encabezado, como las secciones de la hoja IME. */
+const Block: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <section>
+    <h3 className="border-b border-slate-200 border-l-[3px] border-l-teal-600 bg-slate-100/80 px-4 py-2 text-[11px] font-black uppercase tracking-wider text-slate-700 md:px-5">{title}</h3>
     {children}
   </section>
 );
 
-const EditLink: React.FC<{ label: string; onClick: () => void }> = ({ label, onClick }) => (
-  <button type="button" onClick={onClick} className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-bold text-teal-700 hover:underline"><Pencil className="h-3.5 w-3.5" />{label}</button>
-);
+const Rows: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="divide-y divide-slate-100">{children}</div>;
 
-/** Una fila «concepto … importe» del formato. */
-const Line: React.FC<{ label: string; value: React.ReactNode; strong?: boolean; mono?: boolean }> = ({ label, value, strong, mono }) => (
-  <div className={`flex items-baseline justify-between gap-4 py-1 text-[13px] ${strong ? "font-black text-slate-900" : "text-slate-600"}`}>
-    <span className="min-w-0">{label}</span>
-    <span className={`shrink-0 whitespace-nowrap tabular-nums ${mono ? "font-mono" : ""} ${strong ? "" : "font-semibold text-slate-900"}`}>{value}</span>
+/** Una fila «concepto | importe» del formato. */
+const Row: React.FC<{ label: string; children: React.ReactNode; strong?: boolean; total?: boolean; grand?: boolean }> = ({ label, children, strong, total, grand }) => (
+  <div className={`flex min-h-[38px] items-center justify-between gap-4 px-4 text-[13px] md:px-5 ${grand ? "bg-slate-800 text-white" : total ? "bg-teal-50/70" : ""}`}>
+    <span className={`min-w-0 py-1.5 ${grand ? "font-black" : total || strong ? "font-bold text-slate-900" : "text-slate-600"}`}>{label}</span>
+    <span className={`shrink-0 whitespace-nowrap tabular-nums ${grand ? "font-black" : total ? "font-black text-teal-900" : strong ? "font-bold text-slate-900" : "font-semibold text-slate-800"}`}>{children}</span>
   </div>
 );
 
-/** Una tabla de tres columnas del formato (recetas, reembolsos). */
-const Grid: React.FC<{ head: [string, string, string]; rows: Array<[React.ReactNode, React.ReactNode, React.ReactNode]> }> = ({ head, rows }) => (
+/** Recetas, reembolsos y fondos: una tabla de tres columnas con su fila de total. */
+const FormTable: React.FC<{ head: [string, string, string]; rows: Array<[React.ReactNode, React.ReactNode, React.ReactNode]>; total?: [React.ReactNode, React.ReactNode, React.ReactNode]; empty?: string }> = ({ head, rows, total, empty }) => (
   <table className="w-full text-[13px]">
-    <thead><tr className="text-[11px] font-bold text-slate-400"><th className="py-1 text-left font-bold">{head[0]}</th><th className="w-24 py-1 text-right font-bold">{head[1]}</th><th className="w-24 py-1 text-right font-bold">{head[2]}</th></tr></thead>
-    <tbody>
-      {rows.map((r, i) => (
-        <tr key={i} className="text-slate-600"><td className="py-1 pr-3">{r[0]}</td><td className="whitespace-nowrap py-1 text-right font-semibold tabular-nums text-slate-900">{r[1]}</td><td className="whitespace-nowrap py-1 text-right font-semibold tabular-nums text-slate-900">{r[2]}</td></tr>
-      ))}
-    </tbody>
-  </table>
-);
-
-/** Depósitos, guías y gastos: fecha, documento e importe, con su total. */
-const ListTable: React.FC<{ head: [string, string, string]; empty: string; rows: Array<{ key: string; cells: [React.ReactNode, React.ReactNode]; amount: number; onClick?: () => void }> }> = ({ head, empty, rows }) => (
-  <table className="w-full text-[13px]">
-    <thead><tr className="text-[11px] font-bold text-slate-400"><th className="py-1 text-left font-bold">{head[0]}</th><th className="py-1 text-left font-bold">{head[1]}</th><th className="py-1 text-right font-bold">{head[2]}</th></tr></thead>
+    <thead>
+      <tr className="border-b border-slate-200 text-[10.5px] font-black uppercase tracking-wider text-slate-400">
+        <th className="px-4 py-1.5 text-left font-black md:px-5">{head[0]}</th>
+        <th className="w-28 px-3 py-1.5 text-right font-black">{head[1]}</th>
+        <th className="w-28 px-4 py-1.5 text-right font-black md:pr-5">{head[2]}</th>
+      </tr>
+    </thead>
     <tbody className="divide-y divide-slate-100">
-      {rows.length === 0 && <tr><td colSpan={3} className="py-2 text-slate-400">{empty}</td></tr>}
-      {rows.map((r) => (
-        <tr key={r.key} onClick={r.onClick} className={r.onClick ? "cursor-pointer hover:bg-teal-50/50" : ""}>
-          <td className="whitespace-nowrap py-1.5 pr-2 align-top text-slate-600">{r.cells[0]}</td>
-          <td className="py-1.5 pr-2 align-top text-slate-800">{r.cells[1]}</td>
-          <td className="whitespace-nowrap py-1.5 text-right align-top font-semibold tabular-nums text-slate-900">{formatSoles(r.amount)}</td>
+      {rows.length === 0 && empty && <tr><td colSpan={3} className="px-4 py-2.5 text-slate-400 md:px-5">{empty}</td></tr>}
+      {rows.map((r, i) => (
+        <tr key={i} className="h-[38px]">
+          <td className="px-4 text-slate-600 md:px-5">{r[0]}</td>
+          <td className="whitespace-nowrap px-3 text-right font-semibold tabular-nums text-slate-800">{r[1]}</td>
+          <td className="whitespace-nowrap px-4 text-right font-semibold tabular-nums text-slate-800 md:pr-5">{r[2]}</td>
         </tr>
       ))}
+      {total && (
+        <tr className="h-[38px] bg-teal-50/70 font-black text-teal-900">
+          <td className="px-4 md:px-5">{total[0]}</td>
+          <td className="whitespace-nowrap px-3 text-right tabular-nums">{total[1]}</td>
+          <td className="whitespace-nowrap px-4 text-right tabular-nums md:pr-5">{total[2]}</td>
+        </tr>
+      )}
     </tbody>
-    <tfoot><tr className="border-t border-slate-300"><td colSpan={2} className="py-1.5 text-[12px] font-black text-slate-700">Importe total</td><td className="whitespace-nowrap py-1.5 text-right font-black tabular-nums text-slate-900">{formatSoles(round2(rows.reduce((t, r) => t + r.amount, 0)))}</td></tr></tfoot>
   </table>
 );
 
-/** Lo que no cuadra en un bloque, en una o dos líneas pequeñas debajo de él. */
-const Notes: React.FC<{ items: Array<{ key: string; level: "error" | "explain"; text: string }> }> = ({ items }) =>
+/** Una casilla para escribir dentro del formato. */
+const CellInput: React.FC<{ value: string; onChange: (v: string) => void; placeholder?: string; align?: "left" | "right"; type?: string; mono?: boolean }> = ({ value, onChange, placeholder, align = "right", type = "text", mono }) => (
+  <input
+    type={type}
+    value={value}
+    placeholder={placeholder}
+    onChange={(e) => onChange(e.target.value)}
+    className={`h-8 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-[13px] font-semibold text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 ${align === "right" ? "text-right" : "text-left"} ${mono ? "font-mono" : ""} ${align === "right" ? "sm:w-36" : "max-w-[16rem]"}`}
+  />
+);
+
+/** Depósitos, guías y gastos: fecha, documento e importe, con su importe total. Con `editable`, casillas para escribir. */
+const DocTable: React.FC<{
+  head: [string, string, string];
+  empty: string;
+  editable?: boolean;
+  onAdd?: () => void;
+  addLabel?: string;
+  rows: Array<{ key: string; fecha: string; doc: string; amount: number; sub?: React.ReactNode; onFecha?: (v: string) => void; onDoc?: (v: string) => void; onAmount?: (v: number) => void; onRemove?: () => void }>;
+}> = ({ head, empty, editable, onAdd, addLabel, rows }) => (
+  <div>
+    <table className="w-full text-[13px]">
+      <thead>
+        <tr className="border-b border-slate-200 text-[10.5px] font-black uppercase tracking-wider text-slate-400">
+          <th className="py-1.5 pl-4 pr-2 text-left font-black md:pl-5">{head[0]}</th>
+          <th className="px-2 py-1.5 text-left font-black">{head[1]}</th>
+          <th className="py-1.5 pl-2 pr-4 text-right font-black md:pr-5">{head[2]}</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100">
+        {rows.length === 0 && <tr><td colSpan={3} className="px-4 py-2.5 text-slate-400 md:px-5">{empty}</td></tr>}
+        {rows.map((r) => (
+          <tr key={r.key} className="align-top">
+            <td className="whitespace-nowrap py-2 pl-4 pr-2 text-slate-600 md:pl-5">
+              {editable && r.onFecha
+                ? <input type="date" aria-label="Fecha" value={/^\d{4}-\d{2}-\d{2}$/.test(r.fecha) ? r.fecha : ""} onChange={(e) => r.onFecha!(e.target.value)} className="h-8 w-[8.5rem] rounded-md border border-slate-300 px-1.5 text-[12.5px] outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20" />
+                : dayLabel(r.fecha)}
+            </td>
+            <td className="px-2 py-2 text-slate-800">
+              {editable && r.onDoc ? <CellInput value={r.doc} onChange={r.onDoc} align="left" mono={head[1].startsWith("N°")} /> : <span className={head[1].startsWith("Detalle") ? "" : "font-mono"}>{r.doc || "—"}</span>}
+              {r.sub && <div className="mt-1">{r.sub}</div>}
+            </td>
+            <td className="whitespace-nowrap py-2 pl-2 pr-4 text-right font-semibold tabular-nums text-slate-900 md:pr-5">
+              {editable && r.onAmount ? (
+                <span className="flex items-center justify-end gap-1">
+                  <DecimalInput aria-label="Importe" value={r.amount} onChange={r.onAmount} placeholder="0,00" className="h-8 w-24 rounded-md border border-slate-300 px-2 text-right text-[13px] font-semibold outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20" />
+                  {r.onRemove && <button type="button" aria-label="Quitar" onClick={r.onRemove} className="grid h-8 w-7 place-items-center text-slate-400 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></button>}
+                </span>
+              ) : formatSoles(r.amount)}
+            </td>
+          </tr>
+        ))}
+        <tr className="h-[38px] bg-teal-50/70 font-black text-teal-900">
+          <td colSpan={2} className="pl-4 md:pl-5">Importe total</td>
+          <td className={`whitespace-nowrap pl-2 pr-4 text-right tabular-nums md:pr-5 ${editable ? "pr-11 md:pr-12" : ""}`}>{formatSoles(round2(rows.reduce((t, r) => t + (r.amount || 0), 0)))}</td>
+        </tr>
+      </tbody>
+    </table>
+    {onAdd && <button type="button" onClick={onAdd} className="mx-4 my-2 inline-flex items-center gap-1.5 text-[13px] font-bold text-teal-700 hover:underline md:mx-5"><Plus className="h-4 w-4" />{addLabel}</button>}
+  </div>
+);
+
+type Note = { key: string; level: "error" | "explain"; issue?: ImeIssue; text: string };
+
+/** Lo que no cuadra en un bloque, debajo de él. El responsable explica lo amarillo ahí mismo. */
+const Notes: React.FC<{ items: Note[]; reasons: Map<string, string>; onExplain?: (issue: ImeIssue, reason: string) => void }> = ({ items, reasons, onExplain }) =>
   items.length ? (
-    <ul className="mt-2 space-y-1">
-      {items.map((n) => <li key={n.key} className={`text-[12.5px] ${n.level === "error" ? "font-semibold text-red-700" : "text-amber-800"}`}>{n.level === "error" ? "✕" : "⚠"} {n.text}</li>)}
+    <ul className="space-y-1.5 border-t border-slate-100 px-4 py-2.5 md:px-5">
+      {items.map((n) => {
+        const reason = n.issue ? reasons.get(n.issue.code) : undefined;
+        return (
+          <li key={n.key} className={`text-[12.5px] ${n.level === "error" ? "font-semibold text-red-700" : "text-amber-800"}`}>
+            <span>{n.level === "error" ? "✕" : "⚠"} {n.text}</span>
+            {reason && !onExplain && <span className="text-slate-600"> Explicó: <b>{reason}</b>.</span>}
+            {onExplain && n.issue && n.level === "explain" && (
+              <div className="mt-1 max-w-sm">
+                <CustomSelect
+                  size="sm"
+                  ariaLabel="Explicación"
+                  placeholder="Elija la explicación"
+                  value={reason ?? ""}
+                  onChange={(v) => onExplain(n.issue!, v)}
+                  options={[...(n.issue.reasons ?? []), ...(reason && !(n.issue.reasons ?? []).includes(reason) ? [reason] : [])].map((r) => ({ value: r, label: r }))}
+                />
+              </div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   ) : null;
 
-const sheetNotes = (review: ImeMonthReview, expenseIssues: ImeIssue[], reasons: Map<string, string>) => {
-  const of = (issues: ImeIssue[]) => issues.map((i) => {
-    const reason = reasons.get(i.code);
-    return { key: i.code, level: i.level, text: `${i.level === "error" ? i.message : issueFact(i)}${reason ? ` Explicó: ${reason}.` : ""}` };
-  });
+const sheetNotes = (review: ImeMonthReview, expenseIssues: ImeIssue[]) => {
+  const of = (issues: ImeIssue[]): Note[] => issues.map((i) => ({ key: i.code, level: i.level, issue: i, text: i.level === "error" ? i.message : issueFact(i) }));
   const t6 = review.checks.find((c) => c.id === "t6");
-  const extra = t6 && t6.flag === "T6 no suman" ? [{ key: "t6-suma", level: "explain" as const, text: t6.detail }] : [];
+  const extra: Note[] = t6 && t6.flag === "T6 no suman" ? [{ key: "t6-suma", level: "explain", text: t6.detail }] : [];
   return { boletas: of(review.boletaIssues), depositos: [...extra, ...of(review.depositIssues)], gastos: of(expenseIssues) };
 };
 
-/** «paga la deuda de octubre 2026», debajo del número de un T6 que no paga solo la venta del mes. */
-const paysNote = (d: ImeDeposit, period: ImePeriod) => {
-  if (d.paga && d.paga.length === 0) return "falta decir qué paga";
-  const pays = d.paga && d.paga.length ? d.paga : [];
-  if (!pays.some((p) => p.period !== period)) return "";
-  return `paga ${pays.map((p) => (p.period === period ? `venta del mes ${formatSoles(p.amount)}` : `deuda de ${periodLabel(p.period)}${pays.length > 1 ? ` ${formatSoles(p.amount)}` : ""}`)).join(" y ")}`;
+/** Qué paga un T6, debajo de su número: «paga la venta de noviembre», «paga la deuda de octubre 2026». */
+const paysNote = (d: ImeDeposit, period: ImePeriod, mes: string) => {
+  if (d.paga && d.paga.length === 0) return "Falta decir qué paga";
+  const pays = d.paga && d.paga.length ? d.paga : [{ period, amount: d.importe }];
+  return `Paga ${pays.map((p) => (p.period === period ? `la venta de ${mes}` : `la deuda de ${periodLabel(p.period)}`) + (pays.length > 1 ? ` (${formatSoles(p.amount)})` : "")).join(" y ")}`;
 };
 
 /** El pie del formato: qué se regularizó y qué se debe, como lo escribe el libro. */

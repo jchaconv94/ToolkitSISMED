@@ -14,7 +14,6 @@ import {
 } from "../services/imeStore";
 import { getUserJurisdictionScope } from "../services/jurisdictionService";
 import { formatSoles } from "../services/numberFormat";
-import { ImeEditor } from "./ImeEditor";
 import { ImeReview } from "./ImeReview";
 import { CustomSelect } from "./ui/CustomSelect";
 import { LoadMoreSentinel, useIncrementalCount } from "./ui/IncrementalList";
@@ -597,7 +596,6 @@ const SiteView: React.FC<{ username: string; site: { code: string; name: string;
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"mes" | "registrados">("mes");
   const [viewing, setViewing] = useState<ImePeriod | null>(null);
-  const [editing, setEditing] = useState<ImePeriod | null>(null);
 
   const load = useCallback(async () => {
     setError("");
@@ -620,9 +618,6 @@ const SiteView: React.FC<{ username: string; site: { code: string; name: string;
   if (error) return <EmptyState icon={<FileWarning className="h-6 w-6" />} title="No se pudo cargar el IME" description={error} action={<button type="button" onClick={() => void load()} className="h-10 rounded-xl bg-teal-600 px-4 text-sm font-bold text-white">Reintentar</button>} />;
   if (!data) return <div className="flex h-48 items-center justify-center gap-2 text-sm font-semibold text-slate-500"><Loader2 className="h-5 w-5 animate-spin text-teal-600" />Cargando su IME…</div>;
 
-  if (editing) {
-    return <ImeEditor username={username} site={site} period={editing} reports={data.reports} canEdit={data.canEdit} onSaved={() => { setEditing(null); void load(); }} onBack={() => setEditing(null)} />;
-  }
   if (viewing) {
     return (
       <ImeReview
@@ -636,7 +631,6 @@ const SiteView: React.FC<{ username: string; site: { code: string; name: string;
         onPeriod={setViewing}
         onBack={() => setViewing(null)}
         onSaved={load}
-        onCorrect={() => setEditing(viewing)}
       />
     );
   }
@@ -644,7 +638,7 @@ const SiteView: React.FC<{ username: string; site: { code: string; name: string;
   const history = [...data.reports].sort((a, b) => b.period.localeCompare(a.period));
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div>
       <UnderlineTabs
         label="IME"
         className="mb-5"
@@ -653,7 +647,7 @@ const SiteView: React.FC<{ username: string; site: { code: string; name: string;
         tabs={[{ id: "mes", label: `IME de ${periodLabel(pending)}` }, { id: "registrados", label: "Registrados", count: history.length }]}
       />
       {tab === "mes" ? (
-        <ImeEditor key={pending} username={username} site={site} period={pending} reports={data.reports} canEdit={data.canEdit} onSaved={() => void load()} embedded />
+        <ImeReview key={pending} username={username} site={site} period={pending} reports={data.reports} supervisor={false} canEdit={data.canEdit} onPeriod={() => undefined} onBack={() => undefined} onSaved={load} embedded />
       ) : history.length === 0 ? (
         <EmptyState icon={<ClipboardList className="h-6 w-6" />} title="Todavía no hay IME" description="Aquí aparecerán sus IME guardados." />
       ) : (
