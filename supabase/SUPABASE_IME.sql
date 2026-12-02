@@ -9,11 +9,13 @@
 --    del libro INFOSISMED v4.1. Reglas y decisiones en docs/IME_FARMACIA.md.
 --
 --    Cada fila es un mes de un establecimiento:
---      source    'libro' (importado del libro INFOSISMED, de solo lectura) o
---                'web' (registrado en la web).
+--      source    'libro' (importado del libro INFOSISMED) o 'web' (registrado en
+--                la web).
 --      data      lo registrado: boletas, depósitos T6 (cada uno con lo que paga),
 --                gastos del 10 %, fondos de la DISA, lo leído del SISMED y las
---                explicaciones. En los del libro, la fila del libro tal cual.
+--                explicaciones. En los del libro, la fila del libro tal cual y, si
+--                la UNGET lo regularizó, `regularizado` (qué deudas pagó ese mes y
+--                cuánto quedó debiendo, revisando sus T6).
 --      balances  los saldos con que cierra el mes (90 %, 10 %, reembolso SIS e
 --                intervención y lo que falta depositar, mes por mes). Los calcula
 --                la web; al corregir un mes, la web manda también los saldos de
@@ -27,12 +29,17 @@
 --               y la microred NO lo ven. Hace falta el módulo «IME de farmacia»
 --               en el rol (salvo el ADMIN) y la acción «Registrar y corregir».
 --    Meses      Solo meses cerrados (hora de Lima) y con el mes anterior ya
---               registrado o importado. Un mes del libro no se cambia en la web:
---               se corrige en el libro y se vuelve a importar.
+--               registrado o importado. De un mes del libro solo se regularizan
+--               sus deudas, y solo la UNGET o el ADMIN (2026-12-02: «también
+--               puede regularizar eso, puede revisar el T6 como ha llenado»).
+--    Corregido  Cuando la UNGET o el ADMIN cambia un mes ya guardado, queda su
+--               nombre y la fecha (corrected_by, corrected_at).
 --    T6         Un número de T6 no puede estar en dos IME.
 --    Importar   El ADMIN y la UNGET (acción «Importar del libro»), solo sus
 --               establecimientos. Se puede repetir: agrega o actualiza los meses
---               del libro y nunca toca un mes registrado en la web.
+--               del libro y nunca toca un mes registrado en la web ni uno del
+--               libro que la UNGET regularizó. Después, la web vuelve a calcular
+--               los saldos de esos establecimientos (`app_ime_balances`).
 --
 --  Nadie lee ni escribe la tabla directamente (RLS sin políticas): todo pasa por
 --  las funciones de abajo, que exigen una sesión válida.
@@ -64,6 +71,11 @@ CREATE TABLE IF NOT EXISTS public.ime_reports (
 );
 
 CREATE INDEX IF NOT EXISTS ime_reports_period_idx ON public.ime_reports (period);
+
+-- Corrección de la UNGET (2026-12-02). Se agregan aparte para que el archivo se pueda volver a
+-- ejecutar sobre una tabla ya creada.
+ALTER TABLE public.ime_reports ADD COLUMN IF NOT EXISTS corrected_by text;
+ALTER TABLE public.ime_reports ADD COLUMN IF NOT EXISTS corrected_at timestamptz;
 
 ALTER TABLE public.ime_reports ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.ime_reports FROM anon, authenticated;
@@ -151,7 +163,25 @@ $$;
 REVOKE ALL ON FUNCTION public.app_ime_codes(boolean, text, text) FROM PUBLIC, anon, authenticated;
 
 
--- Fila para la web: { code, period, source, data, balances, updatedBy, updatedByName, updatedAt }.
+-- Nombre de una cuenta (nombre y apellido del personal) o, si no lo tiene, su usuario.
+CREATE OR REPLACE FUNCTION public.app_ime_user_name(p_username text)
+RETURNS text
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE WHEN p_username IS NULL THEN NULL ELSE COALESCE((
+    SELECT NULLIF(trim(concat_ws(' ', p.first_name, p.last_name)), '')
+    FROM public.users u JOIN public.personnel p ON p.id::text = u.personnel_id::text
+    WHERE u.username = p_username LIMIT 1), p_username) END;
+$$;
+
+REVOKE ALL ON FUNCTION public.app_ime_user_name(text) FROM PUBLIC, anon, authenticated;
+
+
+-- Fila para la web: { code, period, source, data, balances, quién lo registró, quién lo
+-- corrigió y la última vez que se guardó }.
 CREATE OR REPLACE FUNCTION public.app_ime_row(r public.ime_reports, p_full boolean)
 RETURNS jsonb
 LANGUAGE sql
@@ -165,11 +195,14 @@ AS $$
     'source', r.source,
     'data', CASE WHEN p_full THEN r.data ELSE jsonb_build_object('boletas', r.data -> 'boletas') END,
     'balances', r.balances,
+    'createdBy', r.created_by,
+    'createdByName', public.app_ime_user_name(r.created_by),
+    'createdAt', r.created_at,
+    'correctedBy', r.corrected_by,
+    'correctedByName', public.app_ime_user_name(r.corrected_by),
+    'correctedAt', r.corrected_at,
     'updatedBy', r.updated_by,
-    'updatedByName', COALESCE((
-      SELECT NULLIF(trim(concat_ws(' ', p.first_name, p.last_name)), '')
-      FROM public.users u JOIN public.personnel p ON p.id::text = u.personnel_id::text
-      WHERE u.username = r.updated_by LIMIT 1), r.updated_by),
+    'updatedByName', public.app_ime_user_name(r.updated_by),
     'updatedAt', r.updated_at);
 $$;
 
@@ -290,6 +323,37 @@ REVOKE ALL ON FUNCTION public.app_ime_t6_used(uuid, text[], text, text) FROM PUB
 GRANT EXECUTE ON FUNCTION public.app_ime_t6_used(uuid, text[], text, text) TO anon, authenticated;
 
 
+
+-- ----------------------------------------------------------------------------
+--  Saldos recalculados de los meses siguientes a uno que se guardó (de la web o
+--  del libro): p_later = [{ period, balances }]. Solo cambia los saldos.
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.app_ime_later(p_code text, p_period text, p_later jsonb)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_later   jsonb;
+  v_count   integer := 0;
+BEGIN
+  FOR v_later IN SELECT * FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_later) = 'array' THEN p_later ELSE '[]'::jsonb END)
+  LOOP
+    IF (v_later ->> 'period') > p_period AND jsonb_typeof(v_later -> 'balances') = 'object' THEN
+      UPDATE public.ime_reports r
+         SET balances = v_later -> 'balances'
+       WHERE r.facility_code = p_code AND r.period = v_later ->> 'period';
+      IF FOUND THEN v_count := v_count + 1; END IF;
+    END IF;
+  END LOOP;
+  RETURN v_count;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.app_ime_later(text, text, jsonb) FROM PUBLIC, anon, authenticated;
+
+
 -- ----------------------------------------------------------------------------
 --  Registrar o corregir el IME de un mes. p_later: [{ period, balances }] con los
 --  saldos recalculados de los meses siguientes del mismo establecimiento.
@@ -308,7 +372,6 @@ DECLARE
   v_numbers  text[];
   v_repeated text;
   v_used     record;
-  v_later    jsonb;
 BEGIN
   SELECT * INTO c FROM public.app_ime_caller(p_token);
   IF NOT c.can_edit THEN
@@ -360,16 +423,12 @@ BEGIN
   VALUES (p_code, p_period, 'web', p_data, p_balances, c.username, c.username)
   ON CONFLICT (facility_code, period) DO UPDATE
     SET source = 'web', data = EXCLUDED.data, balances = EXCLUDED.balances,
-        updated_by = EXCLUDED.updated_by, updated_at = now();
+        updated_by = EXCLUDED.updated_by, updated_at = now(),
+        -- La UNGET (o el ADMIN) corrige lo que registró la farmacia: queda su nombre.
+        corrected_by = CASE WHEN c.level <> 'IPRESS' THEN c.username ELSE r.corrected_by END,
+        corrected_at = CASE WHEN c.level <> 'IPRESS' THEN now() ELSE r.corrected_at END;
 
-  FOR v_later IN SELECT * FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_later) = 'array' THEN p_later ELSE '[]'::jsonb END)
-  LOOP
-    IF (v_later ->> 'period') > p_period AND jsonb_typeof(v_later -> 'balances') = 'object' THEN
-      UPDATE public.ime_reports r
-         SET balances = v_later -> 'balances'
-       WHERE r.facility_code = p_code AND r.period = v_later ->> 'period' AND r.source = 'web';
-    END IF;
-  END LOOP;
+  PERFORM public.app_ime_later(p_code, p_period, p_later);
 
   RETURN jsonb_build_object('saved', true, 'period', p_period);
 END;
@@ -380,8 +439,92 @@ GRANT EXECUTE ON FUNCTION public.app_ime_save(uuid, text, text, jsonb, jsonb, js
 
 
 -- ----------------------------------------------------------------------------
+--  Regularizar las deudas de un mes del libro (solo la UNGET y el ADMIN), revisando
+--  sus T6: p_regularizado = { pagos: [{ period, amount }], deuda, nota } o null para
+--  volver a lo que dice el libro. La web manda los saldos del mes y los de los
+--  meses siguientes, recalculados.
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.app_ime_regularize(p_token uuid, p_code text, p_period text, p_regularizado jsonb, p_balances jsonb, p_later jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  c        record;
+  v_source text;
+  v_clear  boolean := p_regularizado IS NULL OR jsonb_typeof(p_regularizado) = 'null';
+BEGIN
+  SELECT * INTO c FROM public.app_ime_caller(p_token);
+  IF NOT c.can_edit OR NOT (c.is_admin OR c.level = 'UNGET') THEN
+    RAISE EXCEPTION 'Solo la UNGET regulariza las deudas de un mes del libro.';
+  END IF;
+  IF p_code IS NULL OR p_code !~ '^[0-9]{5}$' OR p_period IS NULL OR p_period !~ '^[0-9]{4}-(0[1-9]|1[0-2])$' THEN
+    RAISE EXCEPTION 'Establecimiento o mes no válido.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.app_ime_codes(c.is_admin, c.level, c.personnel_id) x WHERE x.code = p_code) THEN
+    RAISE EXCEPTION 'El establecimiento % no es de su jurisdicción.', p_code;
+  END IF;
+  IF jsonb_typeof(p_balances) IS DISTINCT FROM 'object'
+     OR (NOT v_clear AND (jsonb_typeof(p_regularizado) IS DISTINCT FROM 'object' OR jsonb_typeof(p_regularizado -> 'pagos') IS DISTINCT FROM 'array')) THEN
+    RAISE EXCEPTION 'Datos de la regularización no válidos.';
+  END IF;
+  SELECT r.source INTO v_source FROM public.ime_reports r WHERE r.facility_code = p_code AND r.period = p_period;
+  IF v_source IS DISTINCT FROM 'libro' THEN
+    RAISE EXCEPTION 'Solo se regulariza un mes importado del libro.';
+  END IF;
+
+  UPDATE public.ime_reports r
+     SET data = CASE WHEN v_clear THEN r.data - 'regularizado' ELSE jsonb_set(r.data, '{regularizado}', p_regularizado) END,
+         balances = p_balances,
+         corrected_by = CASE WHEN v_clear THEN NULL ELSE c.username END,
+         corrected_at = CASE WHEN v_clear THEN NULL ELSE now() END,
+         updated_by = c.username,
+         updated_at = now()
+   WHERE r.facility_code = p_code AND r.period = p_period;
+
+  PERFORM public.app_ime_later(p_code, p_period, p_later);
+  RETURN jsonb_build_object('saved', true, 'period', p_period);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.app_ime_regularize(uuid, text, text, jsonb, jsonb, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.app_ime_regularize(uuid, text, text, jsonb, jsonb, jsonb) TO anon, authenticated;
+
+
+-- ----------------------------------------------------------------------------
+--  Guardar saldos recalculados de meses ya guardados de un establecimiento
+--  (después de importar el libro). p_rows = [{ period, balances }].
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.app_ime_balances(p_token uuid, p_code text, p_rows jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  c record;
+BEGIN
+  SELECT * INTO c FROM public.app_ime_caller(p_token);
+  IF NOT (c.can_edit OR c.can_import) THEN
+    RAISE EXCEPTION 'Su rol no puede registrar ni corregir el IME.';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.app_ime_codes(c.is_admin, c.level, c.personnel_id) x WHERE x.code = p_code) THEN
+    RAISE EXCEPTION 'El establecimiento % no es de su jurisdicción.', p_code;
+  END IF;
+  RETURN jsonb_build_object('updated', public.app_ime_later(p_code, '0000-00', p_rows));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.app_ime_balances(uuid, text, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.app_ime_balances(uuid, text, jsonb) TO anon, authenticated;
+
+
+-- ----------------------------------------------------------------------------
 --  Importar meses del libro INFOSISMED. p_rows: [{ code, period, data, balances }].
---  Solo establecimientos de la jurisdicción; nunca pisa un mes registrado en la web.
+--  Solo establecimientos de la jurisdicción; nunca pisa un mes registrado en la web
+--  ni uno del libro que la UNGET regularizó. Devuelve en `rebalance` los
+--  establecimientos con meses así, para que la web recalcule sus saldos.
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.app_ime_import(p_token uuid, p_rows jsonb)
 RETURNS jsonb
@@ -396,9 +539,12 @@ DECLARE
   v_code       text;
   v_period     text;
   v_source     text;
+  v_fixed      boolean;
   v_imported   integer := 0;
   v_web        integer := 0;
+  v_corrected  integer := 0;
   v_outside    text[] := '{}';
+  v_touched    text[] := '{}';
 BEGIN
   SELECT * INTO c FROM public.app_ime_caller(p_token);
   IF NOT c.can_import THEN
@@ -422,20 +568,32 @@ BEGIN
       IF NOT v_code = ANY (v_outside) THEN v_outside := v_outside || v_code; END IF;
       CONTINUE;
     END IF;
-    SELECT r.source INTO v_source FROM public.ime_reports r WHERE r.facility_code = v_code AND r.period = v_period;
+    IF NOT v_code = ANY (v_touched) THEN v_touched := v_touched || v_code; END IF;
+    v_source := NULL;
+    v_fixed := false;
+    SELECT r.source, r.data ? 'regularizado' INTO v_source, v_fixed FROM public.ime_reports r WHERE r.facility_code = v_code AND r.period = v_period;
     IF v_source = 'web' THEN
       v_web := v_web + 1;
+      CONTINUE;
+    END IF;
+    IF v_fixed THEN
+      v_corrected := v_corrected + 1;
       CONTINUE;
     END IF;
     INSERT INTO public.ime_reports AS r (facility_code, period, source, data, balances, created_by, updated_by)
     VALUES (v_code, v_period, 'libro', v_row -> 'data', v_row -> 'balances', c.username, c.username)
     ON CONFLICT (facility_code, period) DO UPDATE
       SET data = EXCLUDED.data, balances = EXCLUDED.balances, updated_by = EXCLUDED.updated_by, updated_at = now()
-      WHERE r.source = 'libro';
+      WHERE r.source = 'libro' AND NOT (r.data ? 'regularizado');
     v_imported := v_imported + 1;
   END LOOP;
 
-  RETURN jsonb_build_object('imported', v_imported, 'skippedWeb', v_web, 'outside', to_jsonb(v_outside));
+  RETURN jsonb_build_object(
+    'imported', v_imported, 'skippedWeb', v_web, 'skippedCorrected', v_corrected, 'outside', to_jsonb(v_outside),
+    'rebalance', COALESCE((
+      SELECT jsonb_agg(DISTINCT r.facility_code)
+      FROM public.ime_reports r
+      WHERE r.facility_code = ANY (v_touched) AND (r.source = 'web' OR r.data ? 'regularizado')), '[]'::jsonb));
 END;
 $$;
 
@@ -452,11 +610,15 @@ SELECT 'TODO CORRECTO' AS resultado,
 --  REVERSIÓN (no ejecutar salvo para deshacer: borra todos los IME)
 -- ============================================================================
 --  DROP FUNCTION IF EXISTS public.app_ime_import(uuid, jsonb);
+--  DROP FUNCTION IF EXISTS public.app_ime_balances(uuid, text, jsonb);
+--  DROP FUNCTION IF EXISTS public.app_ime_regularize(uuid, text, text, jsonb, jsonb, jsonb);
+--  DROP FUNCTION IF EXISTS public.app_ime_later(text, text, jsonb);
 --  DROP FUNCTION IF EXISTS public.app_ime_save(uuid, text, text, jsonb, jsonb, jsonb);
 --  DROP FUNCTION IF EXISTS public.app_ime_t6_used(uuid, text[], text, text);
 --  DROP FUNCTION IF EXISTS public.app_ime_site(uuid, text);
 --  DROP FUNCTION IF EXISTS public.app_ime_month(uuid, text);
 --  DROP FUNCTION IF EXISTS public.app_ime_row(public.ime_reports, boolean);
+--  DROP FUNCTION IF EXISTS public.app_ime_user_name(text);
 --  DROP FUNCTION IF EXISTS public.app_ime_codes(boolean, text, text);
 --  DROP FUNCTION IF EXISTS public.app_ime_caller(uuid);
 --  DROP TABLE IF EXISTS public.ime_reports;

@@ -47,8 +47,8 @@ const readFiles = async (files: SourceFiles, code: string, period: ImePeriod): P
   }
 };
 
-/** Pantalla para leer el SISMED antes del asistente. */
-const SismedReader: React.FC<{ username: string; code: string; period: ImePeriod; onRead: (data: ImeSismedRead) => void }> = ({ username, code, period, onRead }) => {
+/** Pantalla para leer el SISMED antes del asistente (o de registrar desde la revisión de la UNGET). */
+export const SismedReader: React.FC<{ username: string; code: string; period: ImePeriod; onRead: (data: ImeSismedRead) => void }> = ({ username, code, period, onRead }) => {
   const [folder, setFolder] = useState<FolderHandle | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -158,7 +158,8 @@ export const ImeEditor: React.FC<{
 
   const onSave = useCallback(async (data: ImeWebData, result: { balances: ImeReport["balances"] }) => {
     try {
-      await imeApi.save(site.code, period, data, result.balances, laterBalances(reports, period, result.balances));
+      const saved: ImeReport = { code: site.code, period, source: "web", data, balances: result.balances, updatedBy: "", updatedByName: "", updatedAt: "" };
+      await imeApi.save(site.code, period, data, result.balances, laterBalances(reports, saved));
       toast.success(existing ? `Se guardaron los cambios del IME de ${periodLabel(period)}.` : `IME de ${periodLabel(period)} guardado.`);
       onSaved();
     } catch (err) {

@@ -39,6 +39,8 @@ export interface ImeBookMonth {
   regularizacion: string;
   /** Deudas de meses anteriores que se pagaron este mes, leídas de la regularización. */
   pagos: BookDebtPayment[];
+  /** Lo que faltó depositar de la venta de este mes (DEUDA). */
+  deuda: number;
   noVenta: boolean;
   noDeposito: boolean;
   depositos: ImeDeposit[];
@@ -81,7 +83,6 @@ export const parseBookKey = (value: unknown): { site: string; period: ImePeriod;
   return { site: match[1], period: periodOf(Number(match[3]), MONTH_INDEX[match[2]]), line: Number(match[4] || 0) };
 };
 
-const totalOf = (debts: Array<{ amount: number }>) => debts.reduce((sum, d) => sum + d.amount, 0);
 const text = (value: unknown) => (value === null || value === undefined ? "" : String(value).trim());
 const amount = (value: unknown) => round2(parseSheetNumber(value));
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -157,12 +158,12 @@ export const readImeBook = (data: ArrayBuffer | Uint8Array): ImeBook => {
         saldo10: amount(row[11]),
         reembolsoSis: amount(row[23]),
         reembolsoInterv: amount(row[25]),
-        // Por ahora, lo que faltó depositar de la venta de este mes (DEUDA); al final se suman
-        // las de meses anteriores que siguen sin pagar (`bookDebtChain`).
-        deudas: amount(row[27]) > 0 ? [{ period: key.period, amount: amount(row[27]) }] : [],
+        // Al final: lo que sigue sin pagar de este mes y de los anteriores (`bookDebtChain`).
+        deudas: [],
       },
       regularizacion: text(row[26]),
       pagos: [],
+      deuda: amount(row[27]),
       noVenta: false,
       noDeposito: false,
       depositos: [],
@@ -216,7 +217,7 @@ export const readImeBook = (data: ArrayBuffer | Uint8Array): ImeBook => {
   const bySite = new Map<string, ImeBookMonth[]>();
   for (const month of sorted) bySite.set(month.site, [...(bySite.get(month.site) ?? []), month]);
   for (const siteMonths of bySite.values()) {
-    const chain = bookDebtChain(siteMonths.map((m) => ({ period: m.period, deuda: totalOf(m.balances.deudas), regularizacion: m.regularizacion, depositado: m.venta })));
+    const chain = bookDebtChain(siteMonths.map((m) => ({ period: m.period, deuda: m.deuda, regularizacion: m.regularizacion, depositado: m.venta })));
     siteMonths.forEach((m, i) => {
       m.pagos = chain[i].pagos;
       m.balances.deudas = chain[i].deudas;

@@ -1,20 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  AlertTriangle, Banknote, ChevronRight, ClipboardList, FileWarning, Loader2, MoreHorizontal, PencilLine, Upload,
+  AlertTriangle, Banknote, ChevronRight, ClipboardList, FileWarning, Loader2, MoreHorizontal, SearchCheck, Upload,
 } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { api } from "../services/api";
 import { readImeBook, type ImeBook } from "../services/imeBook";
-import { imeMonth, monthName, nextPeriod, periodLabel, periodOf, previousPeriod, totalDebt, type ImeBalances, type ImePeriod } from "../services/imeCalc";
+import { nextPeriod, periodLabel, periodOf, previousPeriod, totalDebt, type ImePeriod } from "../services/imeCalc";
+import { monthLedger, monthsLabel, reviewMonth } from "../services/imeReview";
 import {
-  bookImportRows, depositedOf, imeApi, inputsOf,
-  type ImeBookData, type ImeImportResult, type ImeMonthData, type ImeReport, type ImeSiteData, type ImeWebData,
+  bookImportRows, depositedOf, imeApi,
+  type ImeImportResult, type ImeMonthData, type ImeReport, type ImeSiteData, type ImeWebData,
 } from "../services/imeStore";
 import { getUserJurisdictionScope } from "../services/jurisdictionService";
 import { formatSoles } from "../services/numberFormat";
 import { ImeEditor } from "./ImeEditor";
-import { ImeSummary } from "./ImeSummary";
+import { ImeReview } from "./ImeReview";
 import { CustomSelect } from "./ui/CustomSelect";
 import { LoadMoreSentinel, useIncrementalCount } from "./ui/IncrementalList";
 import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
@@ -41,28 +42,10 @@ const STATUS_LABEL: Record<Status, { label: string; tone: Tone }> = {
 /** El último mes cerrado: el IME de un mes se registra cuando el mes termina. */
 const lastClosedPeriod = (now = new Date()) => previousPeriod(periodOf(now.getFullYear(), now.getMonth() + 1));
 
-/** «junio y julio 2026», «diciembre 2025 y enero 2026». */
-const monthsLabel = (periods: ImePeriod[]) => {
-  const byYear = new Map<string, string[]>();
-  for (const p of [...periods].sort()) byYear.set(p.slice(0, 4), [...(byYear.get(p.slice(0, 4)) ?? []), monthName(p)]);
-  const parts = [...byYear].map(([year, names]) => `${names.length > 1 ? `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}` : names[0]} ${year}`);
-  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} y ${parts[parts.length - 1]}` : parts[0] ?? "";
+const todayIso = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
-
-/**
- * Deudas de meses anteriores que se pagaron en el mes: del libro, lo que leyó de MESES
- * REGULARIZADOS; de la web, lo que bajó la deuda respecto del mes anterior.
- */
-const debtsPaid = (report: ImeReport, prev: ImeBalances | null): Array<{ period: ImePeriod; amount: number; deducido?: boolean }> => {
-  if (report.data.kind === "libro") return (report.data as ImeBookData).pagos ?? [];
-  if (!prev) return [];
-  const now = new Map(report.balances.deudas.map((d) => [d.period, d.amount]));
-  return prev.deudas
-    .map((d) => ({ period: d.period, amount: Math.round((d.amount - (now.get(d.period) ?? 0)) * 100) / 100 }))
-    .filter((d) => d.amount > 0.004);
-};
-
-const dayOf = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split("-").reverse().join("/") : iso);
 
 type Registry = Map<string, { name: string; microred: string }>;
 
@@ -93,133 +76,11 @@ const MonthsOwed: React.FC<{ count: number }> = ({ count }) =>
     </span>
   );
 
-const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <div>
-    <h4 className="mb-1.5 text-[11px] font-black uppercase tracking-wider text-slate-400">{title}</h4>
-    {children}
-  </div>
-);
-
-const Lines: React.FC<{ rows: Array<{ key: string; left: React.ReactNode; right: number }>; empty: string }> = ({ rows, empty }) =>
-  rows.length === 0 ? <p className="text-[13.5px] text-slate-500">{empty}</p> : (
-    <>
-      {rows.map((r) => (
-        <p key={r.key} className="flex justify-between gap-3 border-b border-slate-100 py-1.5 text-[13.5px]"><span className="min-w-0">{r.left}</span><b className="shrink-0 tabular-nums">{formatSoles(r.right)}</b></p>
-      ))}
-    </>
-  );
-
-/** Lo registrado en un mes, de la web o del libro, con sus cifras del Anexo 06. */
-const MonthDetail: React.FC<{
-  report: ImeReport;
-  site: { code: string; name: string };
-  prev: ImeBalances | null;
-  canEdit: boolean;
-  onEdit: () => void;
-  onClose: () => void;
-}> = ({ report, site, prev, canEdit, onEdit, onClose }) => {
-  const data = report.data;
-  const result = prev && data.kind === "web" ? imeMonth(prev, inputsOf(data), report.period) : null;
-  const book = data.kind === "libro" ? (data as ImeBookData) : null;
-  const web = data.kind === "web" ? (data as ImeWebData) : null;
-  const b = report.balances;
-  return (
-    <ResponsiveDialog
-      open
-      onClose={onClose}
-      size="xl"
-      title={`IME de ${periodLabel(report.period)}`}
-      subtitle={`${site.name} · ${site.code}`}
-      footer={
-        <>
-          <button type="button" onClick={onClose} className={`${dialogSecondaryButton} ${web && canEdit ? "hidden md:block" : "flex-1 md:flex-none"}`}>Cerrar</button>
-          {web && canEdit && (
-            <button type="button" onClick={onEdit} className={`${dialogPrimaryButton} md:ml-auto md:flex-none`}><PencilLine className="h-4 w-4" />Corregir</button>
-          )}
-        </>
-      }
-    >
-      <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-[minmax(0,1fr)_20rem] md:p-5">
-        <div className="min-w-0 space-y-4">
-          <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-500">
-            <StatusChip label={STATUS_LABEL[report.source].label} tone={STATUS_LABEL[report.source].tone} />
-            {report.source === "web" ? <span>Guardado por {report.updatedByName} el {dayOf(report.updatedAt)}</span> : <span>Importado del libro INFOSISMED</span>}
-          </p>
-          {web && web.explicaciones.length > 0 && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5">
-              <p className="mb-1 text-[11px] font-black uppercase tracking-wider text-amber-700">Lo que explicó el responsable</p>
-              {web.explicaciones.map((e) => <p key={e.code} className="text-[13.5px] text-slate-700">{e.message} <b>— {e.reason}</b></p>)}
-            </div>
-          )}
-          <Section title="Depósitos (T6)">
-            <Lines empty={book?.noVenta ? "No hubo venta." : "No depositó este mes."} rows={data.depositos.map((d, i) => ({ key: `${d.numero}-${i}`, left: <>{dayOf(d.fecha)} · <span className="font-mono">{d.numero}</span></>, right: d.importe }))} />
-            {result && (
-              <div className="mt-2 space-y-0.5 text-[13px]">
-                {result.deuda.pagado.map((p) => <p key={p.period} className="text-emerald-700">✓ Pagó {formatSoles(p.amount)} de {periodLabel(p.period)}</p>)}
-                {result.deuda.pendientes.map((p) => <p key={p.period} className="font-bold text-red-700">Debe {formatSoles(p.amount)} de {periodLabel(p.period)}</p>)}
-              </div>
-            )}
-          </Section>
-          {book && (
-            <Section title="Deudas">
-              <div className="space-y-0.5 text-[13.5px]">
-                {(book.pagos ?? []).map((p) => (
-                  <p key={p.period} className="text-emerald-700">
-                    ✓ Pagó {formatSoles(p.amount)} de {periodLabel(p.period)}
-                    {p.deducido && <span className="text-slate-500"> (el libro no lo anotó: el depósito es justo esa deuda)</span>}
-                  </p>
-                ))}
-                {b.deudas.map((d) => <p key={d.period} className="font-bold text-red-700">Debe {formatSoles(d.amount)} de {periodLabel(d.period)}</p>)}
-                {!(book.pagos ?? []).length && !b.deudas.length && <p className="text-slate-500">No debe nada al cerrar el mes.</p>}
-              </div>
-              {book.regularizacion && (
-                <p className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-[12.5px] text-slate-600"><span className="font-bold">El libro dice:</span> {book.regularizacion}</p>
-              )}
-            </Section>
-          )}
-          <Section title="Boletas">
-            <p className="text-[13.5px] text-slate-700">
-              {web
-                ? (web.boletas.rangos.map((r) => `Serie ${r.serie}: ${r.del} a ${r.al}`).join(" · ") || "Sin ventas") + (web.boletas.anuladas ? ` · ${web.boletas.anuladas} anuladas` : "") + ` · el SISMED tiene ${web.sismed.ventas} ventas`
-                : book && book.boletas.al > 0 ? `Serie ${book.boletas.serie}: ${book.boletas.del} a ${book.boletas.al}${book.boletas.anuladas ? ` · ${book.boletas.anuladas} anuladas` : ""}` : "Sin boletas"}
-            </p>
-          </Section>
-          <Section title="Recetas del mes">
-            {(() => {
-              const r = web ? web.sismed.recetas : book!.emitidas;
-              return <p className="text-[13.5px] text-slate-700">Demanda {r.demanda} · SIS {r.sis} · Intervención {r.interv}{r.exoneraciones ? ` · Exoneraciones ${r.exoneraciones}` : ""}</p>;
-            })()}
-          </Section>
-          <Section title="Guías SISMED (abastecimiento)">
-            <Lines empty="Ninguna en el mes." rows={(web ? web.sismed.guias : book?.guias ?? []).map((g, i) => ({ key: `${g.numero}-${i}`, left: <>{dayOf(g.fecha)} · <span className="font-mono">{g.numero}</span></>, right: g.importe }))} />
-          </Section>
-          {data.gastos.length > 0 && (
-            <Section title="Bienes y servicios (10 %)">
-              <Lines empty="" rows={data.gastos.map((g, i) => ({ key: String(i), left: <>{dayOf(g.fecha)} · {g.detalle} <span className="text-slate-400">{g.documento}</span></>, right: g.importe }))} />
-            </Section>
-          )}
-        </div>
-        <div className="self-start overflow-hidden rounded-2xl border border-slate-200">
-          {result ? <ImeSummary result={result} /> : (
-            <div className="space-y-1 p-4 text-[13.5px]">
-              <p className="mb-2 text-[11px] font-black uppercase tracking-wider text-slate-400">Saldos al cierre del mes</p>
-              <p className="flex justify-between"><span>Depositado</span><b className="tabular-nums">{formatSoles(depositedOf(data))}</b></p>
-              <p className="flex justify-between"><span>Saldo 90 %</span><b className="tabular-nums">{formatSoles(b.saldo90)}</b></p>
-              <p className="flex justify-between"><span>Saldo 10 %</span><b className="tabular-nums">{formatSoles(b.saldo10)}</b></p>
-              <p className="flex justify-between"><span>Reembolso SIS pendiente</span><b className="tabular-nums">{formatSoles(b.reembolsoSis)}</b></p>
-              <p className="flex justify-between"><span>Falta depositar</span><b className={`tabular-nums ${totalDebt(b.deudas) > 0 ? "text-red-600" : ""}`}>{formatSoles(totalDebt(b.deudas))}</b></p>
-            </div>
-          )}
-        </div>
-      </div>
-    </ResponsiveDialog>
-  );
-};
-
 /** Importar el historial del libro INFOSISMED: lee el archivo, muestra qué trae y lo carga. */
 const ImportDialog: React.FC<{ book: ImeBook; fileName: string; onClose: () => void; onDone: () => void }> = ({ book, fileName, onClose, onDone }) => {
   const rows = useMemo(() => bookImportRows(book), [book]);
   const [done, setDone] = useState<number | null>(null);
+  const [step, setStep] = useState<{ done: number; total: number; kind: "import" | "rebalance" } | null>(null);
   const [result, setResult] = useState<ImeImportResult | null>(null);
   const [error, setError] = useState("");
   const sites = new Set(rows.map((r) => r.code)).size;
@@ -230,7 +91,7 @@ const ImportDialog: React.FC<{ book: ImeBook; fileName: string; onClose: () => v
     setDone(0);
     setError("");
     try {
-      const res = await imeApi.importBook(rows, setDone);
+      const res = await imeApi.importBook(rows, (n, total, kind) => { setDone(n); setStep({ done: n, total, kind }); });
       setResult(res);
       onDone();
     } catch (err) {
@@ -251,7 +112,7 @@ const ImportDialog: React.FC<{ book: ImeBook; fileName: string; onClose: () => v
         <>
           <button type="button" onClick={onClose} disabled={busy} className={dialogSecondaryButton}>Cancelar</button>
           <button type="button" onClick={run} disabled={busy} className={`${dialogPrimaryButton} md:ml-auto md:flex-none`}>
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}{busy ? `Importando ${done} de ${rows.length}…` : "Importar"}
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}{busy ? (step?.kind === "rebalance" ? `Recalculando saldos ${step.done} de ${step.total}…` : `Importando ${done} de ${rows.length}…`) : "Importar"}
           </button>
         </>
       )}
@@ -261,12 +122,13 @@ const ImportDialog: React.FC<{ book: ImeBook; fileName: string; onClose: () => v
           <>
             <p className="text-[16px] font-bold text-emerald-700">Se importaron {result.imported} meses.</p>
             {result.skippedWeb > 0 && <p>{result.skippedWeb} {result.skippedWeb === 1 ? "mes ya estaba registrado" : "meses ya estaban registrados"} en la web y no se tocaron.</p>}
+            {result.skippedCorrected > 0 && <p>{result.skippedCorrected} {result.skippedCorrected === 1 ? "mes regularizado" : "meses regularizados"} por la UNGET no se tocaron.</p>}
             {result.outside.length > 0 && <p className="text-amber-800">No son de su jurisdicción y no se importaron: {result.outside.join(", ")}.</p>}
           </>
         ) : (
           <>
             <p>El libro trae <b>{rows.length} meses</b> de <b>{sites} establecimientos</b>, de {periods.length ? periodLabel(periods[0]) : "—"} a {periods.length ? periodLabel(periods[periods.length - 1]) : "—"}.</p>
-            <p>Se cargan tal cual, de solo lectura. Si ya estaban, se actualizan; <b>un mes registrado en la web no se toca</b>. Se puede volver a importar cuando el libro tenga más meses.</p>
+            <p>Se cargan tal cual. Si ya estaban, se actualizan; <b>un mes registrado en la web o regularizado por la UNGET no se toca</b>. Se puede volver a importar cuando el libro tenga más meses.</p>
             {book.orphans > 0 && <p className="text-[13px] text-slate-500">{book.orphans} filas de T6 o guías no tienen su mes en el libro y no se cargan.</p>}
           </>
         )}
@@ -275,6 +137,69 @@ const ImportDialog: React.FC<{ book: ImeBook; fileName: string; onClose: () => v
     </ResponsiveDialog>
   );
 };
+
+/**
+ * La revisión de la UNGET, establecimiento por establecimiento: la página de `ImeReview` con ‹ ›
+ * para pasar al siguiente de la lista (en el orden y con los filtros con que se abrió). Mientras
+ * llega el siguiente se queda a la vista el que estaba.
+ */
+const SupervisorReview: React.FC<{
+  username: string;
+  registry: Registry;
+  codes: string[];
+  initialCode: string;
+  initialPeriod: ImePeriod;
+  onBack: () => void;
+  onChanged: () => void;
+}> = ({ username, registry, codes, initialCode, initialPeriod, onBack, onChanged }) => {
+  const [code, setCode] = useState(initialCode);
+  const [period, setPeriod] = useState(initialPeriod);
+  const [loaded, setLoaded] = useState<{ code: string; site: ImeSiteData } | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async (target: string) => {
+    setError("");
+    try {
+      const site = await imeApi.site(target);
+      setLoaded({ code: target, site });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo cargar el IME.");
+    }
+  }, []);
+  useEffect(() => { void load(code); }, [code, load]);
+
+  if (error && !loaded) {
+    return <EmptyState icon={<FileWarning className="h-6 w-6" />} title="No se pudo cargar el IME" description={error} action={<button type="button" onClick={() => void load(code)} className="h-10 rounded-xl bg-teal-600 px-4 text-sm font-bold text-white">Reintentar</button>} />;
+  }
+  if (!loaded) return <div className="flex h-48 items-center justify-center gap-2 text-sm font-semibold text-slate-500"><Loader2 className="h-5 w-5 animate-spin text-teal-600" />Cargando el IME…</div>;
+
+  const shownCode = loaded.code;
+  const index = codes.indexOf(code);
+  const info = registry.get(shownCode);
+  return (
+    <div className={`transition-opacity ${loaded.code !== code ? "pointer-events-none opacity-60" : ""}`}>
+      <ImeReview
+        key={`${shownCode}-${period}`}
+        username={username}
+        site={{ code: shownCode, name: info?.name || shownCode, microred: info?.microred }}
+        period={period}
+        reports={loaded.site.reports}
+        supervisor
+        canEdit={loaded.site.canEdit}
+        onPeriod={setPeriod}
+        nav={index >= 0 ? {
+          label: `${index + 1} de ${codes.length}`,
+          prev: index > 0 ? () => setCode(codes[index - 1]) : undefined,
+          next: index < codes.length - 1 ? () => setCode(codes[index + 1]) : undefined,
+        } : undefined}
+        onBack={onBack}
+        onSaved={async () => { await load(shownCode); onChanged(); }}
+      />
+    </div>
+  );
+};
+
+const REVIEW_FLAG_MAX = 2;
 
 /** La UNGET (y el ADMIN): sus establecimientos de un mes. */
 const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ username, registry }) => {
@@ -286,8 +211,7 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
   const [status, setStatus] = useState("all");
   const [menuOpen, setMenuOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ code: string; site: ImeSiteData } | null>(null);
+  const [reviewing, setReviewing] = useState<{ code: string; codes: string[] } | null>(null);
   const [importing, setImporting] = useState<{ book: ImeBook; fileName: string } | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = usePageSize("ime-mes", 20);
@@ -310,32 +234,38 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
     if (!data) return [];
     const byCode = new Map(data.reports.map((r) => [r.code, r]));
     const prevBy = new Map(data.previous.map((r) => [r.code, r]));
+    const today = todayIso();
     return data.codes.map((code) => {
       const report = byCode.get(code) ?? null;
+      const prev = prevBy.get(code) ?? null;
       const info = registry.get(code);
-      const deudas = report ? report.balances.deudas : [];
+      const review = report ? reviewMonth(report, prev, { today }) : null;
+      const deudas = review ? review.ledger.deudas : [];
+      const web = report?.data.kind === "web" ? (report.data as ImeWebData) : null;
       return {
         code,
         name: info?.name || code,
         microred: info?.microred || "",
         report,
-        prev: prevBy.get(code)?.balances ?? null,
         status: (report ? report.source : "falta") as Status,
-        venta: report?.data.kind === "web" ? (report.data as ImeWebData).sismed.venta : null,
+        corrected: Boolean(report?.correctedBy),
+        venta: web ? web.sismed.venta : null,
         depositado: report ? depositedOf(report.data) : null,
+        t6: report ? report.data.depositos.length : 0,
         debe: report ? totalDebt(deudas) : null,
         meses: deudas.length,
-        explicaciones: report?.data.kind === "web" ? (report.data as ImeWebData).explicaciones.length : 0,
+        debeDe: monthsLabel(deudas.map((d) => d.period)),
+        flags: review?.flags ?? [],
+        explicaciones: web ? web.explicaciones.length : 0,
       };
     });
   }, [data, registry]);
 
-  const filteredRows = rows.filter((r) =>
-    (status === "all" || (status === "deuda" ? (r.debe ?? 0) > 0.004 : r.status === status)) &&
-    `${r.name} ${r.code} ${r.microred}`.toLowerCase().includes(search.toLowerCase()),
-  );
+  const matches = (r: (typeof rows)[number], value: string) =>
+    value === "all" || (value === "deuda" ? (r.debe ?? 0) > 0.004 : value === "revisar" ? r.flags.length > 0 || r.explicaciones > 0 : r.status === value);
+  const filteredRows = rows.filter((r) => matches(r, status) && `${r.name} ${r.code} ${r.microred}`.toLowerCase().includes(search.toLowerCase()));
   const { sorted: filtered, headSort } = useTableSort(filteredRows, {
-    name: (r) => r.name, status: (r) => r.status, venta: (r) => r.venta, depositado: (r) => r.depositado, debe: (r) => r.debe, meses: (r) => r.meses,
+    name: (r) => r.name, status: (r) => r.status, venta: (r) => r.venta, depositado: (r) => r.depositado, debe: (r) => r.debe, revisar: (r) => r.flags.length + r.explicaciones,
   });
   useEffect(() => setPage(1), [search, status, period]);
   const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
@@ -346,10 +276,12 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
   const withDebt = rows.filter((r) => (r.debe ?? 0) > 0.004);
   const debtTotal = withDebt.reduce((s, r) => s + (r.debe ?? 0), 0);
   const longDebt = withDebt.filter((r) => r.meses >= 3).length;
-  const count = (s: string) => rows.filter((r) => r.status === s).length;
+  const toReview = rows.filter((r) => matches(r, "revisar")).length;
+  const count = (s: string) => rows.filter((r) => matches(r, s)).length;
 
   const statusOptions = [
     { value: "all", label: "Todos", count: rows.length },
+    { value: "revisar", label: "Con algo que revisar", count: toReview },
     { value: "falta", label: STATUS_LABEL.falta.label, count: count("falta") },
     { value: "web", label: STATUS_LABEL.web.label, count: count("web") },
     { value: "libro", label: STATUS_LABEL.libro.label, count: count("libro") },
@@ -361,14 +293,7 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
     return [...set].sort().reverse().map((p) => ({ value: p, label: periodLabel(p) }));
   }, [data, period]);
 
-  const openEditor = async (code: string) => {
-    try {
-      setEditing({ code, site: await imeApi.site(code) });
-      setOpen(null);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "No se pudo abrir el IME.");
-    }
-  };
+  const open = (code: string) => setReviewing({ code, codes: filtered.map((r) => r.code) });
 
   const onBookFile = async (file: File | undefined) => {
     if (!file) return;
@@ -381,22 +306,34 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
     }
   };
 
-  if (editing) {
-    const info = registry.get(editing.code);
+  if (reviewing) {
     return (
-      <ImeEditor
+      <SupervisorReview
         username={username}
-        site={{ code: editing.code, name: info?.name || editing.code }}
-        period={period}
-        reports={editing.site.reports}
-        canEdit={editing.site.canEdit}
-        onSaved={() => { setEditing(null); void load(); }}
-        onBack={() => setEditing(null)}
+        registry={registry}
+        codes={reviewing.codes}
+        initialCode={reviewing.code}
+        initialPeriod={period}
+        onBack={() => setReviewing(null)}
+        onChanged={() => void load()}
       />
     );
   }
 
-  const openRow = rows.find((r) => r.code === open);
+  const flagsOf = (r: (typeof rows)[number]) => {
+    const all = [...r.flags, ...(r.explicaciones ? [r.explicaciones === 1 ? "1 explicación" : `${r.explicaciones} explicaciones`] : [])];
+    if (!all.length) {
+      if (!r.report) return <span className="text-slate-300">—</span>;
+      // Con deuda no es «todo bien»: la deuda ya está en su columna.
+      return (r.debe ?? 0) > 0.004 ? <span className="text-[12px] font-semibold text-slate-500">Sin observaciones</span> : <span className="text-[12px] font-bold text-emerald-700">Todo bien</span>;
+    }
+    return (
+      <span className="flex flex-wrap gap-1">
+        {all.slice(0, REVIEW_FLAG_MAX).map((f) => <span key={f} className="rounded-full bg-amber-100 px-2 py-0.5 text-[11.5px] font-bold text-amber-800">{f}</span>)}
+        {all.length > REVIEW_FLAG_MAX && <span title={all.slice(REVIEW_FLAG_MAX).join(" · ")} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11.5px] font-bold text-slate-600">+{all.length - REVIEW_FLAG_MAX}</span>}
+      </span>
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -426,8 +363,9 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
           action={<button type="button" onClick={() => void load()} className="h-10 rounded-xl bg-teal-600 px-4 text-sm font-bold text-white">Reintentar</button>} />
       ) : (
         <>
-          <KpiStrip cols="md:grid-cols-3">
+          <KpiStrip cols="md:grid-cols-2 xl:grid-cols-4">
             <KpiCard watermark tone="info" icon={<ClipboardList />} label="Registrados" value={`${registered} de ${rows.length}`} progress={rows.length ? registered / rows.length : 0} hint={`${rows.length - registered} faltan`} onClick={() => setStatus(status === "falta" ? "all" : "falta")} active={status === "falta"} />
+            <KpiCard watermark tone="warning" icon={<SearchCheck />} label="Por revisar" value={toReview} hint="depósitos, boletas o T6 que no cuadran" onClick={() => setStatus(status === "revisar" ? "all" : "revisar")} active={status === "revisar"} />
             <KpiCard watermark tone="success" icon={<Banknote />} label="Depositado en el mes" value={formatSoles(deposited)} hint="suma de los T6" />
             <KpiCard watermark tone="danger" icon={<AlertTriangle />} label="Deuda acumulada" value={formatSoles(debtTotal)} hint={`${withDebt.length === 1 ? "1 establecimiento" : `${withDebt.length} establecimientos`}${longDebt ? ` · ${longDebt} con 3 meses o más` : ""}`} onClick={() => setStatus(status === "deuda" ? "all" : "deuda")} active={status === "deuda"} />
           </KpiStrip>
@@ -437,7 +375,7 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
               <TableSearch value={search} onChange={setSearch} placeholder="Buscar establecimiento, código o microred" className="md:min-w-[16rem]" />
               <MobileFilterButton onClick={() => setFiltersOpen(true)} active={status !== "all"} />
               <div className="ml-auto hidden md:block">
-                <CustomSelect size="md" prefix="Estado" ariaLabel="Estado" containerClassName="w-60" value={status} onChange={setStatus} options={statusOptions} />
+                <CustomSelect size="md" prefix="Mostrar" ariaLabel="Mostrar" containerClassName="w-72" value={status} onChange={setStatus} options={statusOptions} />
               </div>
             </div>
             {loading && !data ? (
@@ -452,30 +390,36 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
                       <tr>
                         <TableHeaderCell sort={headSort("name")}>Establecimiento</TableHeaderCell>
                         <TableHeaderCell sort={headSort("status")}>Estado</TableHeaderCell>
-                        <TableHeaderCell align="right" sort={headSort("venta")}>Venta del mes</TableHeaderCell>
+                        <TableHeaderCell align="right" sort={headSort("venta")}>Venta SISMED</TableHeaderCell>
                         <TableHeaderCell align="right" sort={headSort("depositado")}>Depositado</TableHeaderCell>
-                        <TableHeaderCell align="right" sort={headSort("debe")}>Debe</TableHeaderCell>
-                        <TableHeaderCell align="center" sort={headSort("meses")}>Sin depositar</TableHeaderCell>
+                        <TableHeaderCell align="right" sort={headSort("debe")}>Debe al cierre</TableHeaderCell>
+                        <TableHeaderCell sort={headSort("revisar")}>Revisar</TableHeaderCell>
                         <TableHeaderCell align="right"><span className="sr-only">Abrir</span></TableHeaderCell>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {pageRows.map((r) => (
-                        <tr key={r.code} onClick={() => (r.report ? setOpen(r.code) : data?.canEdit ? void openEditor(r.code) : undefined)} className="h-[58px] cursor-pointer hover:bg-slate-50/80">
+                        <tr key={r.code} onClick={() => open(r.code)} className="h-[58px] cursor-pointer hover:bg-slate-50/80">
                           <td className="px-4 py-2">
                             <p className="font-bold text-slate-800">{r.name}</p>
                             <p className="text-[12px] text-slate-500"><span className="font-mono">{r.code}</span>{r.microred ? ` · ${r.microred}` : ""}</p>
                           </td>
                           <td className="px-4">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-col items-start gap-1">
                               <StatusChip label={STATUS_LABEL[r.status].label} tone={STATUS_LABEL[r.status].tone} />
-                              {r.explicaciones > 0 && <span title="Trae explicaciones del responsable" className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">con explicación</span>}
+                              {r.corrected && <span className="text-[11.5px] font-bold text-teal-700">{r.status === "libro" ? "Regularizado" : "Corregido"} por la UNGET</span>}
                             </div>
                           </td>
                           <td className="px-4 text-right"><Money value={r.venta} /></td>
-                          <td className="px-4 text-right"><Money value={r.depositado} /></td>
-                          <td className="px-4 text-right"><Money value={r.debe} tone="danger" /></td>
-                          <td className="px-4 text-center">{r.report ? <MonthsOwed count={r.meses} /> : <span className="text-slate-300">—</span>}</td>
+                          <td className="px-4 py-2 text-right">
+                            <Money value={r.depositado} />
+                            {r.t6 > 0 && <span className="block text-[11.5px] text-slate-400">{r.t6 === 1 ? "1 T6" : `${r.t6} T6`}</span>}
+                          </td>
+                          <td className="px-4 py-2 text-right">
+                            <Money value={r.debe} tone="danger" />
+                            {r.meses > 0 && <span className="block max-w-[14rem] text-[11.5px] text-slate-500">de {r.debeDe}</span>}
+                          </td>
+                          <td className="px-4 py-2">{flagsOf(r)}</td>
                           <td className="px-3 text-right"><ChevronRight className="ml-auto h-4 w-4 text-slate-300" /></td>
                         </tr>
                       ))}
@@ -485,15 +429,16 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
                 </div>
                 <div className="divide-y divide-slate-100 md:hidden">
                   {filtered.slice(0, mobile.count).map((r) => (
-                    <button key={r.code} type="button" onClick={() => (r.report ? setOpen(r.code) : data?.canEdit ? void openEditor(r.code) : undefined)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
+                    <button key={r.code} type="button" onClick={() => open(r.code)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
                       <div className="min-w-0 flex-1">
                         <p className="text-[14px] font-bold text-slate-800">{r.name}</p>
                         <p className="text-[12px] text-slate-500"><span className="font-mono">{r.code}</span>{r.microred ? ` · ${r.microred}` : ""}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
                           <StatusChip label={STATUS_LABEL[r.status].label} tone={STATUS_LABEL[r.status].tone} />
-                          {r.depositado !== null && <span className="text-slate-600">depositado <b className="tabular-nums">{formatSoles(r.depositado)}</b></span>}
-                          {(r.debe ?? 0) > 0.004 && <span className="font-bold text-red-600">debe {formatSoles(r.debe ?? 0)} ({r.meses === 1 ? "1 mes" : `${r.meses} meses`})</span>}
+                          {r.depositado !== null && <span className="text-slate-600">depositó <b className="tabular-nums">{formatSoles(r.depositado)}</b></span>}
+                          {(r.debe ?? 0) > 0.004 && <span className="font-bold text-red-600">debe {formatSoles(r.debe ?? 0)}</span>}
                         </div>
+                        {(r.flags.length > 0 || r.explicaciones > 0) && <div className="mt-1.5">{flagsOf(r)}</div>}
                       </div>
                       <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" />
                     </button>
@@ -506,18 +451,8 @@ const SupervisorView: React.FC<{ username: string; registry: Registry }> = ({ us
         </>
       )}
 
-      {openRow?.report && (
-        <MonthDetail
-          report={openRow.report}
-          site={{ code: openRow.code, name: openRow.name }}
-          prev={openRow.prev}
-          canEdit={Boolean(data?.canEdit)}
-          onEdit={() => void openEditor(openRow.code)}
-          onClose={() => setOpen(null)}
-        />
-      )}
       <BottomSheet open={filtersOpen} title="Filtros" onClose={() => setFiltersOpen(false)}>
-        <SheetGroupTitle first>Estado</SheetGroupTitle>
+        <SheetGroupTitle first>Mostrar</SheetGroupTitle>
         <div className="space-y-1">
           {statusOptions.map((o) => <SheetOption key={o.value} active={status === o.value} label={o.label} count={o.count} onClick={() => { setStatus(o.value); setFiltersOpen(false); }} />)}
         </div>
@@ -543,17 +478,19 @@ const SiteHistory: React.FC<{ reports: ImeReport[]; onOpen: (report: ImeReport) 
   const [pageSize, setPageSize] = usePageSize("ime-registrados", 12);
 
   const rows = useMemo(() => {
-    const byPeriod = new Map(reports.map((r) => [r.period, r]));
-    return [...reports]
-      .sort((a, b) => b.period.localeCompare(a.period))
-      .map((r) => {
-        const paid = debtsPaid(r, byPeriod.get(previousPeriod(r.period))?.balances ?? null);
+    const ascending = [...reports].sort((a, b) => a.period.localeCompare(b.period));
+    return ascending
+      .map((r, i) => {
+        // Lo que ese mes pagó de deudas anteriores, desde lo que se debía al cerrar el mes anterior.
+        const ledger = monthLedger(i > 0 ? ascending[i - 1].balances.deudas : [], r);
+        const paid = ledger.rows.filter((x) => !x.current && x.pago > 0.004);
         return {
           report: r, period: r.period, year: r.period.slice(0, 4), source: r.source, depositado: depositedOf(r.data),
-          pagado: paid.reduce((sum, p) => sum + p.amount, 0), pagadoDe: monthsLabel(paid.map((p) => p.period)),
+          pagado: paid.reduce((sum, p) => sum + p.pago, 0), pagadoDe: monthsLabel(paid.map((p) => p.period)),
           debe: totalDebt(r.balances.deudas), meses: r.balances.deudas.length, debeDe: monthsLabel(r.balances.deudas.map((d) => d.period)),
         };
-      });
+      })
+      .reverse();
   }, [reports]);
   const matchesShow = (r: (typeof rows)[number], value: string) => value === "all" || (value === "deuda" ? r.debe > 0.004 : r.source === value);
   const years = [...new Set(rows.map((r) => r.year))];
@@ -655,11 +592,11 @@ const SiteHistory: React.FC<{ reports: ImeReport[]; onOpen: (report: ImeReport) 
 };
 
 /** El responsable de farmacia: su IME del mes y, en otra pestaña, los anteriores. */
-const SiteView: React.FC<{ username: string; site: { code: string; name: string } }> = ({ username, site }) => {
+const SiteView: React.FC<{ username: string; site: { code: string; name: string; microred?: string } }> = ({ username, site }) => {
   const [data, setData] = useState<ImeSiteData | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"mes" | "registrados">("mes");
-  const [open, setOpen] = useState<ImeReport | null>(null);
+  const [viewing, setViewing] = useState<ImePeriod | null>(null);
   const [editing, setEditing] = useState<ImePeriod | null>(null);
 
   const load = useCallback(async () => {
@@ -686,9 +623,25 @@ const SiteView: React.FC<{ username: string; site: { code: string; name: string 
   if (editing) {
     return <ImeEditor username={username} site={site} period={editing} reports={data.reports} canEdit={data.canEdit} onSaved={() => { setEditing(null); void load(); }} onBack={() => setEditing(null)} />;
   }
+  if (viewing) {
+    return (
+      <ImeReview
+        key={viewing}
+        username={username}
+        site={site}
+        period={viewing}
+        reports={data.reports}
+        supervisor={false}
+        canEdit={data.canEdit}
+        onPeriod={setViewing}
+        onBack={() => setViewing(null)}
+        onSaved={load}
+        onCorrect={() => setEditing(viewing)}
+      />
+    );
+  }
 
   const history = [...data.reports].sort((a, b) => b.period.localeCompare(a.period));
-  const byPeriod = new Map(data.reports.map((r) => [r.period, r]));
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -704,17 +657,7 @@ const SiteView: React.FC<{ username: string; site: { code: string; name: string 
       ) : history.length === 0 ? (
         <EmptyState icon={<ClipboardList className="h-6 w-6" />} title="Todavía no hay IME" description="Aquí aparecerán sus IME guardados." />
       ) : (
-        <SiteHistory reports={history} onOpen={setOpen} />
-      )}
-      {open && (
-        <MonthDetail
-          report={open}
-          site={site}
-          prev={byPeriod.get(previousPeriod(open.period))?.balances ?? null}
-          canEdit={data.canEdit}
-          onEdit={() => { setEditing(open.period); setOpen(null); }}
-          onClose={() => setOpen(null)}
-        />
+        <SiteHistory reports={history} onOpen={(r) => setViewing(r.period)} />
       )}
     </div>
   );
@@ -731,7 +674,7 @@ const ImeModule: React.FC = () => {
     if (!/^\d{5}$/.test(code)) {
       return <EmptyState icon={<FileWarning className="h-6 w-6" />} title="Su usuario no tiene establecimiento" description="Pida que le asignen su establecimiento en Administración → Usuarios." />;
     }
-    return <SiteView username={username} site={{ code, name: registry.get(code)?.name || user?.facilityData?.name || code }} />;
+    return <SiteView username={username} site={{ code, name: registry.get(code)?.name || user?.facilityData?.name || code, microred: registry.get(code)?.microred }} />;
   }
   if (scope.level === "UNGET" || user?.role === "ADMIN") return <SupervisorView username={username} registry={registry} />;
   return <EmptyState icon={<FileWarning className="h-6 w-6" />} title="El IME no es de su nivel" description="Lo registra el responsable de farmacia de cada establecimiento y lo corrige su UNGET." />;

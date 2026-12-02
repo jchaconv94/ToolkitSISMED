@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Activity, AlertTriangle, CheckCircle2, Lock, Package, Search, SlidersHorizontal, X, XCircle } from "lucide-react";
 import { SortHeadButton } from "./FloatingTableHead";
 import { SortDir, SortValue, TableSort, nextSort, sortRows } from "../../services/tableSort";
@@ -15,6 +15,40 @@ export type { SortDir, SortValue, TableSort };
 /** Campos de formulario. Alto 44 px, según el plan UX. */
 export const inputClass =
   "h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800 outline-none transition-shadow placeholder:text-slate-400 focus:border-teal-500 focus:ring-4 focus:ring-teal-100 disabled:bg-slate-100 disabled:text-slate-500";
+
+/** Un número escrito con coma o punto decimal («845,20», «845.2»); 0 si no es un número. */
+export const parseDecimal = (raw: string) => {
+  const parsed = Number(raw.replace(/\s/g, "").replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+/**
+ * Campo de un monto con decimales. Guarda lo escrito mientras se escribe: con el número como único
+ * estado, al teclear «845,» la coma desaparecía y no se podían escribir céntimos (2026-12-02).
+ */
+export const DecimalInput: React.FC<Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "type"> & {
+  value: number;
+  onChange: (value: number) => void;
+}> = ({ value, onChange, ...rest }) => {
+  const shown = (v: number) => (v ? (Number.isInteger(v) ? String(v) : v.toFixed(2)).replace(".", ",") : "");
+  const [text, setText] = useState(() => shown(value));
+  useEffect(() => {
+    setText((current) => (parseDecimal(current) === value ? current : shown(value)));
+  }, [value]);
+  return (
+    <input
+      inputMode="decimal"
+      autoComplete="off"
+      {...rest}
+      value={text}
+      onChange={(e) => {
+        const raw = e.target.value.replace(/[^\d.,\s]/g, "");
+        setText(raw);
+        onChange(parseDecimal(raw));
+      }}
+    />
+  );
+};
 
 /** Campos dentro de una barra de filtros. Más compactos que los de formulario. */
 export const filterInputClass =
@@ -119,7 +153,12 @@ export const KpiCard: React.FC<{
   progress?: number | null;
   /** Marcas sobre la barra (de 0 a 1), por ejemplo un umbral de aviso. */
   progressMarks?: number[];
-}> = ({ label, value, icon, tone = "neutral", hint, filled, compact = false, onClick, active, watermark, progress, progressMarks = [] }) => {
+  /**
+   * Solo con `watermark`: la pista completa en varias líneas, también en el celular. Para una
+   * comprobación cuya explicación importa («Falta depositar S/ 57,40 de la venta de noviembre»).
+   */
+  hintWrap?: boolean;
+}> = ({ label, value, icon, tone = "neutral", hint, filled, compact = false, onClick, active, watermark, progress, progressMarks = [], hintWrap = false }) => {
   if (watermark) {
     const isInteractive = Boolean(onClick);
     const Container = isInteractive ? "button" : "div";
@@ -154,7 +193,9 @@ export const KpiCard: React.FC<{
             </div>
           )}
           {/* En el celular el indicador va compacto: sin la pista, para que la lista quede a la vista. */}
-          {hint && <p className="mt-0.5 hidden truncate text-[11px] font-semibold text-slate-400 md:block">{hint}</p>}
+          {hint && (hintWrap
+            ? <p className="mt-1 text-[12px] font-semibold leading-snug text-slate-500">{hint}</p>
+            : <p className="mt-0.5 hidden truncate text-[11px] font-semibold text-slate-400 md:block">{hint}</p>)}
         </div>
       </Container>
     );

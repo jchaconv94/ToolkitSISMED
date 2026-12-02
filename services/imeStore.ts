@@ -8,9 +8,10 @@
  * establecimiento y los manda junto (`laterBalances`).
  */
 import type { ImeBook, ImeBookMonth, ImeRecipes } from "./imeBook";
+import { bookDebtStep, regularizedStep, type BookDebtPayment, type ImeBookRegularization } from "./imeBookDebts";
 import {
-  imeChain, nextPeriod, sumDeposits,
-  type ImeBalances, type ImeBoletas, type ImeDeposit, type ImeExpense, type ImeFund, type ImeGuide, type ImeInputs, type ImeLastBoleta, type ImePeriod,
+  imeMonth, previousPeriod, sumDeposits,
+  type ImeBalances, type ImeBoletas, type ImeDebt, type ImeDeposit, type ImeExpense, type ImeFund, type ImeGuide, type ImeInputs, type ImeLastBoleta, type ImePeriod,
 } from "./imeCalc";
 import { callSendKeysRpc } from "./sendKeys";
 
@@ -49,8 +50,15 @@ export interface ImeWebData {
   explicaciones: ImeExplanation[];
 }
 
-/** Un mes importado del libro INFOSISMED, tal como venía. */
-export type ImeBookData = { kind: "libro" } & Omit<ImeBookMonth, "site" | "period" | "balances">;
+/**
+ * Un mes importado del libro INFOSISMED, tal como venía. `regularizado`: lo que la UNGET corrigió
+ * de sus deudas al revisar los T6 (reemplaza lo que se leía de MESES REGULARIZADOS y DEUDA). Los
+ * importados antes del 2026-12-02 no traen `deuda` aparte: sale de sus saldos (`bookOwnDebt`).
+ */
+export type ImeBookData = { kind: "libro" } & Omit<ImeBookMonth, "site" | "period" | "balances" | "deuda"> & {
+  deuda?: number;
+  regularizado?: ImeBookRegularization;
+};
 
 export type ImeSource = "libro" | "web";
 
@@ -63,6 +71,14 @@ export interface ImeReport {
   updatedBy: string;
   updatedByName: string;
   updatedAt: string;
+  /** Quién lo registró o importó. */
+  createdBy?: string;
+  createdByName?: string;
+  createdAt?: string;
+  /** La última corrección de la UNGET (o del ADMIN), si la hubo. */
+  correctedBy?: string | null;
+  correctedByName?: string | null;
+  correctedAt?: string | null;
 }
 
 /** Del mes anterior solo llegan los saldos y las boletas (para seguir la numeración). */
@@ -88,6 +104,8 @@ export interface ImeSiteData {
 export interface ImeImportResult {
   imported: number;
   skippedWeb: number;
+  /** Meses del libro que la UNGET regularizó: no se pisan. */
+  skippedCorrected: number;
   outside: string[];
 }
 
@@ -135,19 +153,70 @@ export const inputsOf = (data: ImeWebData | ImeBookData): ImeInputs =>
 /** Lo depositado en el mes (la «venta» del IME). */
 export const depositedOf = (data: ImeWebData | ImeBookData) => (data.kind === "web" ? sumDeposits(data.depositos) : data.venta);
 
+/** Lo que faltó depositar de la venta de un mes del libro: lo regularizado o su DEUDA. */
+export const bookOwnDebt = (report: { period: ImePeriod; data: ImeBookData; balances: ImeBalances }) =>
+  report.data.regularizado?.deuda ?? report.data.deuda ?? report.balances.deudas.find((d) => d.period === report.period)?.amount ?? 0;
+
 /**
- * Al corregir un mes, los saldos de los meses siguientes del mismo establecimiento, recalculados
- * con los saldos nuevos. Se detiene en el primer mes que falte (o que venga del libro).
+ * Las deudas de un mes del libro a partir de lo que se debía al empezarlo: lo regularizado por la
+ * UNGET o, si no, lo que dicen MESES REGULARIZADOS y DEUDA.
  */
-export const laterBalances = (siteReports: ImeReport[], period: ImePeriod, balances: ImeBalances): Array<{ period: ImePeriod; balances: ImeBalances }> => {
-  const byPeriod = new Map(siteReports.map((r) => [r.period, r]));
-  const entries: Array<{ period: ImePeriod; inputs: ImeInputs }> = [];
-  for (let p = nextPeriod(period); byPeriod.get(p)?.source === "web"; p = nextPeriod(p)) {
-    entries.push({ period: p, inputs: inputsOf(byPeriod.get(p)!.data) });
+export const bookMonthDebts = (start: ImeDebt[], report: { period: ImePeriod; data: ImeBookData; balances: ImeBalances }): { pagos: BookDebtPayment[]; deudas: ImeDebt[] } =>
+  report.data.regularizado
+    ? regularizedStep(start, report.period, report.data.regularizado)
+    : bookDebtStep(start, { period: report.period, deuda: bookOwnDebt(report), regularizacion: report.data.regularizacion, depositado: report.data.venta });
+
+/**
+ * Los saldos de todos los meses de un establecimiento, recalculados en orden:
+ *
+ * - Un mes **del libro** conserva sus saldos del 90 %, del 10 % y de los reembolsos (los guardó el
+ *   libro) y vuelve a armar sus deudas desde las del mes anterior (`bookMonthDebts`).
+ * - Un mes **de la web** se calcula entero desde el mes anterior (`imeMonth`); si falta el mes
+ *   anterior, se queda con lo guardado.
+ *
+ * Así, regularizar un mes del libro o corregir uno de la web corrige todos los siguientes.
+ */
+export const siteBalances = (reports: ImeReport[]): Map<ImePeriod, ImeBalances> => {
+  const out = new Map<ImePeriod, ImeBalances>();
+  let prev: { period: ImePeriod; balances: ImeBalances } | null = null;
+  for (const report of [...reports].sort((a, b) => a.period.localeCompare(b.period))) {
+    let balances: ImeBalances;
+    if (report.data.kind === "libro") {
+      const step = bookMonthDebts(prev?.balances.deudas ?? [], { period: report.period, data: report.data as ImeBookData, balances: report.balances });
+      balances = { ...report.balances, deudas: step.deudas };
+    } else if (prev && prev.period === previousPeriod(report.period)) {
+      balances = imeMonth(prev.balances, inputsOf(report.data), report.period).balances;
+    } else {
+      balances = report.balances;
+    }
+    out.set(report.period, balances);
+    prev = { period: report.period, balances };
   }
-  return imeChain(entries, { before: period, balances })
-    .filter((s): s is { period: ImePeriod; balances: ImeBalances } => "balances" in s)
-    .map((s) => ({ period: s.period, balances: s.balances }));
+  return out;
+};
+
+const sameBalances = (a: ImeBalances, b: ImeBalances) =>
+  JSON.stringify({ ...a, deudas: [...a.deudas].sort((x, y) => x.period.localeCompare(y.period)) }) ===
+  JSON.stringify({ ...b, deudas: [...b.deudas].sort((x, y) => x.period.localeCompare(y.period)) });
+
+/**
+ * Al corregir un mes, los saldos de los meses siguientes del mismo establecimiento, recalculados con
+ * el mes corregido (`siteBalances`). Solo van los que cambian.
+ */
+export const laterBalances = (siteReports: ImeReport[], changed: ImeReport): Array<{ period: ImePeriod; balances: ImeBalances }> => {
+  const reports = [...siteReports.filter((r) => r.period !== changed.period), changed];
+  const stored = new Map(siteReports.map((r) => [r.period, r.balances]));
+  return [...siteBalances(reports)]
+    .filter(([period, balances]) => period > changed.period && (!stored.has(period) || !sameBalances(stored.get(period)!, balances)))
+    .map(([period, balances]) => ({ period, balances }));
+};
+
+/** Los meses cuyos saldos guardados no son los recalculados (después de importar el libro). */
+export const staleBalances = (siteReports: ImeReport[]): Array<{ period: ImePeriod; balances: ImeBalances }> => {
+  const stored = new Map(siteReports.map((r) => [r.period, r.balances]));
+  return [...siteBalances(siteReports)]
+    .filter(([period, balances]) => !sameBalances(stored.get(period)!, balances))
+    .map(([period, balances]) => ({ period, balances }));
 };
 
 /** Las filas para importar el libro: cada mes con lo que traía y sus saldos guardados. */
@@ -181,15 +250,35 @@ export const imeApi = {
       : [],
   save: (code: string, period: ImePeriod, data: ImeWebData, balances: ImeBalances, later: Array<{ period: ImePeriod; balances: ImeBalances }>) =>
     callSendKeysRpc<{ saved: boolean }>("app_ime_save", { p_code: code, p_period: period, p_data: data, p_balances: balances, p_later: later }, IME_SQL),
-  /** Carga el libro por partes; `onProgress` recibe cuántos meses van. */
-  importBook: async (rows: ReturnType<typeof bookImportRows>, onProgress?: (done: number) => void): Promise<ImeImportResult> => {
-    const total: ImeImportResult = { imported: 0, skippedWeb: 0, outside: [] };
+  /** Regulariza las deudas de un mes del libro (solo la UNGET y el ADMIN); `null` vuelve a lo del libro. */
+  regularize: (code: string, period: ImePeriod, regularizado: ImeBookRegularization | null, balances: ImeBalances, later: Array<{ period: ImePeriod; balances: ImeBalances }>) =>
+    callSendKeysRpc<{ saved: boolean }>("app_ime_regularize", { p_code: code, p_period: period, p_regularizado: regularizado, p_balances: balances, p_later: later }, IME_SQL),
+  /** Guarda saldos recalculados de meses ya guardados. */
+  balances: (code: string, rows: Array<{ period: ImePeriod; balances: ImeBalances }>) =>
+    callSendKeysRpc<{ updated: number }>("app_ime_balances", { p_code: code, p_rows: rows }, IME_SQL),
+  /**
+   * Carga el libro por partes; `onProgress` recibe cuántos meses van. Después vuelve a calcular los
+   * saldos de los establecimientos que tienen meses de la web o regularizados por la UNGET: los
+   * meses del libro se calculan sin ellos.
+   */
+  importBook: async (rows: ReturnType<typeof bookImportRows>, onProgress?: (done: number, total: number, step: "import" | "rebalance") => void): Promise<ImeImportResult> => {
+    const total: ImeImportResult = { imported: 0, skippedWeb: 0, skippedCorrected: 0, outside: [] };
+    const rebalance = new Set<string>();
     for (let i = 0; i < rows.length; i += IME_IMPORT_BATCH) {
-      const part = await callSendKeysRpc<ImeImportResult>("app_ime_import", { p_rows: rows.slice(i, i + IME_IMPORT_BATCH) }, IME_SQL);
+      const part = await callSendKeysRpc<ImeImportResult & { rebalance?: string[] }>("app_ime_import", { p_rows: rows.slice(i, i + IME_IMPORT_BATCH) }, IME_SQL);
       total.imported += part?.imported ?? 0;
       total.skippedWeb += part?.skippedWeb ?? 0;
+      total.skippedCorrected += part?.skippedCorrected ?? 0;
       for (const code of part?.outside ?? []) if (!total.outside.includes(code)) total.outside.push(code);
-      onProgress?.(Math.min(rows.length, i + IME_IMPORT_BATCH));
+      for (const code of part?.rebalance ?? []) rebalance.add(code);
+      onProgress?.(Math.min(rows.length, i + IME_IMPORT_BATCH), rows.length, "import");
+    }
+    const codes = [...rebalance].sort();
+    for (let i = 0; i < codes.length; i += 1) {
+      const site = await imeApi.site(codes[i]);
+      const stale = staleBalances(site.reports);
+      if (stale.length) await imeApi.balances(codes[i], stale);
+      onProgress?.(i + 1, codes.length, "rebalance");
     }
     return total;
   },
