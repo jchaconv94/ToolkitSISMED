@@ -536,10 +536,12 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
               (pedido del usuario del 2026-12-02). */}
           <div className="grid grid-cols-1 lg:grid-cols-2">
             {/* Arriba: las ventas a la izquierda; recetas y reembolsos a la derecha. */}
-            <div className={cellClass(0)}>
-              <Block title="Salidas por venta o exoneración del mes (boletas de venta)">
-                <div>
-                  <Rows>
+            {/* Las filas de las ventas se estiran hasta el alto de recetas y reembolsos, para que no
+                quede un hueco debajo (pedido del usuario del 2026-12-02). */}
+            <div className={`${cellClass(0)} flex flex-col`}>
+              <Block title="Salidas por venta o exoneración del mes (boletas de venta)" className="flex flex-1 flex-col">
+                <div className="flex flex-1 flex-col">
+                  <Rows fill>
                     {webData ? (
                       <>
                         {(webData.boletas.rangos.length ? webData.boletas.rangos : [{ serie: "", del: 0, al: 0 }]).map((r, i) => (
@@ -562,9 +564,9 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                       </>
                     )}
                   </Rows>
-                  <div>
+                  <div className="contents">
                     <p className="bg-slate-50 px-4 py-1.5 text-[10.5px] font-black uppercase tracking-wider text-slate-500 border-t border-slate-200">Importe total de ventas en el mes</p>
-                    <Rows>
+                    <Rows fill>
                       <Row label="Venta">{formatSoles(sheet?.venta ?? (webData ? sumDeposits(webData.depositos) : book!.venta))}</Row>
                       <Row label="SIS">{formatSoles(sheet?.fondoSis ?? 0)}</Row>
                       <Row label="Interv. sanit.">{formatSoles(sheet?.fondoInterv ?? 0)}</Row>
@@ -780,14 +782,15 @@ const Cell: React.FC<{ label: string; children: React.ReactNode; className?: str
 );
 
 /** Un bloque del formato con su encabezado, como las secciones de la hoja IME. */
-const Block: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <section>
+const Block: React.FC<{ title: string; children: React.ReactNode; className?: string }> = ({ title, children, className = "" }) => (
+  <section className={className}>
     <h3 className="border-b border-slate-200 border-l-[3px] border-l-teal-600 bg-slate-100/80 px-4 py-2 text-[11px] font-black uppercase tracking-wider text-slate-700 md:px-5">{title}</h3>
     {children}
   </section>
 );
 
-const Rows: React.FC<{ children: React.ReactNode }> = ({ children }) => <div className="divide-y divide-slate-100">{children}</div>;
+/** `fill`: las filas se reparten por igual el alto libre de su casilla (que debe ser una columna flex). */
+const Rows: React.FC<{ children: React.ReactNode; fill?: boolean }> = ({ children, fill }) => <div className={`divide-y divide-slate-100 ${fill ? "contents [&>*]:flex-auto" : ""}`}>{children}</div>;
 
 /** Una fila «concepto | importe» del formato. */
 const Row: React.FC<{ label: string; children: React.ReactNode; strong?: boolean; total?: boolean; grand?: boolean }> = ({ label, children, strong, total, grand }) => (
