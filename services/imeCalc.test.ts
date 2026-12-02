@@ -270,3 +270,18 @@ describe("IME: periodos y guías", () => {
     expect(countsForIme(guide())).toBe(true);
   });
 });
+
+describe("IME: guías que entran al IME", () => {
+  it("entran las SISMED; las demás solo si se marcan, y una SISMED se puede sacar", async () => {
+    const { imeMonth, ZERO_BALANCES } = await import("./imeCalc");
+    const base = { depositos: [], ventaSismed: 0, consumoSis: 0, consumoInterv: 0, exoneracion90: 0, exoneracion10: 0, gastos: [], fondos: [] };
+    const guias = [
+      { fecha: "2027-01-08", numero: "1", importe: 100, referencia: "SISMED ENERO" },
+      { fecha: "2027-01-19", numero: "2", importe: 50, referencia: "ESTRATEGIA TBC" },
+    ];
+    expect(imeMonth(ZERO_BALANCES, { ...base, guias }, "2027-01").guias).toBe(100);
+    expect(imeMonth(ZERO_BALANCES, { ...base, guias: [guias[0], { ...guias[1], ime: true }] }, "2027-01").guias).toBe(150);
+    expect(imeMonth(ZERO_BALANCES, { ...base, guias: [{ ...guias[0], ime: false }, guias[1]] }, "2027-01").guias).toBe(0);
+  });
+});
+

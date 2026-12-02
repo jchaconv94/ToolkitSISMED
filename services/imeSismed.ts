@@ -10,7 +10,8 @@
  * - **Guías de ingreso** del mes de TMOVIM / TMOVIMDET: entradas vigentes que vienen del almacén
  *   (de un código que no es del establecimiento), con su número de guía (`MOVNUMEDCO`), su
  *   referencia (`MOVREFE`) y su valor (suma de `MOVTOTAL`). Solo cuentan las de referencia SISMED
- *   (`countsForIme`); las demás se cuentan aparte para decirlo.
+ *   (`countsForIme`); las demás van también, con su referencia, y no entran salvo que quien
+ *   registra lo cambie (`ime`).
  */
 import { dbfField, dbfRecords, type DbfTable } from "./dbfFile";
 import { countsForIme, periodLabel, round2, type ImeGuide, type ImePeriod } from "./imeCalc";
@@ -151,9 +152,10 @@ export const readImeSismed = (tables: ImeSismedTables, site: string, period: Ime
       if (head.fecha < guide.fecha) guide.fecha = head.fecha;
       byGuide.set(head.numero, guide);
     }
+    // Van todas, con su referencia: entran al IME las SISMED y quien registra lo puede cambiar.
     for (const guide of [...byGuide.values()].sort((a, b) => a.fecha.localeCompare(b.fecha) || a.numero.localeCompare(b.numero))) {
-      if (countsForIme(guide)) guias.push(guide);
-      else otrasGuias += 1;
+      guias.push(guide);
+      if (!countsForIme(guide)) otrasGuias += 1;
     }
   } else {
     avisos.push("No se encontraron TMOVIM.DBF y TMOVIMDET.DBF: las guías del mes no se pudieron leer.");

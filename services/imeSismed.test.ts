@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { openDbf } from "./dbfFile";
 import { buildDbf } from "./dbfTestUtils";
 import { ImeSismedError, readImeSismed, sismedPeriods } from "./imeSismed";
+import { guideInIme } from "./imeCalc";
 
 const tformdet = (rows: Array<Record<string, string | number>>) => openDbf(buildDbf([
   ["CODIGO_PRE", "C", 10], ["ANNOMES", "C", 6], ["CODIGO_MED", "C", 6], ["VENTA", "N", 10, 2], ["SIS", "N", 10, 2], ["INTERSAN", "N", 10, 2], ["PRECIO", "N", 12, 6],
@@ -51,7 +52,7 @@ describe("IME: lo que se lee del SISMED del establecimiento", () => {
     expect(r.ventas).toBe(15);
   });
 
-  it("guías de ingreso del almacén del mes, juntas por número, solo las de referencia SISMED", () => {
+  it("guías de ingreso del almacén del mes, juntas por número, con su referencia (entran las SISMED)", () => {
     const r = readImeSismed({
       tformdet: ICI,
       tmovim: tmovim([
@@ -71,7 +72,14 @@ describe("IME: lo que se lee del SISMED del establecimiento", () => {
         { MOVNUMERO: "S1", MOVCODITIP: "S", MOVTOTAL: 7 },
       ]),
     }, "06515", "2027-01");
-    expect(r.guias).toEqual([{ fecha: "2027-01-08", numero: "0002100", importe: 2212.05, referencia: "SISMED ENERO" }]);
+    // Van todas con su referencia; la de Estrategia no entra al IME salvo que se cambie a mano.
+    expect(r.guias).toEqual([
+      { fecha: "2027-01-08", numero: "0002100", importe: 2212.05, referencia: "SISMED ENERO" },
+      { fecha: "2027-01-19", numero: "0002140", importe: 500, referencia: "ESTRATEGIA TBC" },
+    ]);
+    expect(r.guias.map(guideInIme)).toEqual([true, false]);
+    expect(guideInIme({ ...r.guias[1], ime: true })).toBe(true);
+    expect(guideInIme({ ...r.guias[0], ime: false })).toBe(false);
     expect(r.otrasGuias).toBe(1);
   });
 
