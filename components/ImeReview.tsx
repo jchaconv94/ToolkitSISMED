@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
-  AlertTriangle, Banknote, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Database, FileText, Landmark, Loader2,
-  MessageSquareText, Pencil, Plus, Receipt, RefreshCw, Save, ShoppingBag, Trash2, Truck, Undo2, XCircle,
+  AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Database, Loader2, Pencil, Plus, RefreshCw, Save, Trash2, Undo2,
 } from "lucide-react";
 import { useModuleHeaderOverride } from "../contexts/ModuleHeaderContext";
 import {
@@ -10,7 +9,7 @@ import {
   type ImeBoletas, type ImeDebt, type ImeDeposit, type ImeExpense, type ImeIssue, type ImePeriod,
 } from "../services/imeCalc";
 import type { ImeBookRegularization } from "../services/imeBookDebts";
-import { reviewMonth, dayLabel, momentLabel, monthsLabel, type ImeCheck, type ImeLedger } from "../services/imeReview";
+import { reviewMonth, dayLabel, momentLabel, monthsLabel, type ImeLedger, type ImeMonthReview } from "../services/imeReview";
 import {
   bookMonthDebts, imeApi, inputsOf, lastBoletaOf, laterBalances,
   type ImeBookData, type ImeExplanation, type ImeReport, type ImeSismedData, type ImeWebData,
@@ -24,7 +23,7 @@ import { ConfirmationDialog } from "./ui/ConfirmationDialog";
 import { CustomSelect } from "./ui/CustomSelect";
 import { ModuleFooterPortal } from "./ui/ModuleHeaderSlot";
 import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
-import { DecimalInput, KpiCard, KpiStrip, StatusChip, TableHeaderCell, inputClass, useTableSort, type Tone } from "./ui/kit";
+import { DecimalInput, StatusChip, TableHeaderCell, UnderlineTabs, inputClass, useTableSort, type Tone } from "./ui/kit";
 
 /**
  * La revisión de un IME (pedido del usuario del 2026-12-02: «necesito ver si está bien realmente su
@@ -45,26 +44,14 @@ const todayIso = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-const CHECK_TONE: Record<ImeCheck["state"], Tone> = { ok: "success", warning: "warning", danger: "danger", neutral: "neutral" };
-const CHECK_ICON: Record<ImeCheck["id"], React.ReactNode> = {
-  venta: <Banknote />,
-  boletas: <Receipt />,
-  t6: <Landmark />,
-  deuda: <AlertTriangle />,
-};
-const CHECK_PANEL: Record<ImeCheck["id"], string> = { venta: "ime-cuenta", boletas: "ime-boletas", t6: "ime-t6", deuda: "ime-cuenta" };
-
 const Panel: React.FC<{
-  id?: string;
-  icon: React.ReactNode;
   title: string;
   subtitle?: React.ReactNode;
   action?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ id, icon, title, subtitle, action, children }) => (
-  <section id={id} className="scroll-mt-20 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+}> = ({ title, subtitle, action, children }) => (
+  <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
     <header className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3 md:px-5">
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-700 ring-1 ring-teal-200/80 [&>svg]:h-[18px] [&>svg]:w-[18px]">{icon}</span>
       <div className="min-w-0 flex-1">
         <h3 className="text-[15px] font-black text-slate-900">{title}</h3>
         {subtitle && <p className="text-[12.5px] text-slate-500">{subtitle}</p>}
@@ -75,33 +62,47 @@ const Panel: React.FC<{
   </section>
 );
 
+/** Una de las cuatro cifras del encabezado. */
+const Figure: React.FC<{ label: string; value: string; hint?: string; tone?: "danger" | "success" }> = ({ label, value, hint, tone }) => (
+  <div className="min-w-0 px-4 py-3 md:px-5">
+    <dt className="text-[12px] font-semibold text-slate-500">{label}</dt>
+    <dd className={`mt-0.5 text-[19px] font-black tabular-nums leading-tight ${tone === "danger" ? "text-red-600" : tone === "success" ? "text-emerald-700" : "text-slate-900"}`}>{value}</dd>
+    {hint && <dd className="mt-0.5 text-[12px] text-slate-500">{hint}</dd>}
+  </div>
+);
+
+/** Filas «etiqueta · valor», en dos columnas en escritorio. */
+const DefList: React.FC<{ rows: Array<[string, React.ReactNode]> }> = ({ rows }) => (
+  <dl className="grid grid-cols-1 md:grid-cols-2 md:gap-x-8 px-4 py-2 md:px-5">
+    {rows.map(([label, value]) => (
+      <div key={label} className="flex items-baseline justify-between gap-4 border-b border-slate-100 py-2.5 text-[13.5px] last:border-b-0 md:[&:nth-last-child(2)]:border-b-0">
+        <dt className="text-slate-500">{label}</dt>
+        <dd className="text-right font-semibold tabular-nums text-slate-900">{value}</dd>
+      </div>
+    ))}
+  </dl>
+);
+
+type ReviewTab = "depositos" | "boletas" | "guias" | "anexo";
+
+/** Lo que no cuadra en el mes, en una sola lista, con la pestaña donde se ve. */
+const observationsOf = (review: ImeMonthReview, expenseIssues: ImeIssue[], reasons: Map<string, string>) => {
+  const out: Array<{ key: string; level: "error" | "explain"; text: string; reason?: string; tab: ReviewTab }> = [];
+  const venta = review.checks.find((c) => c.id === "venta");
+  if (venta && venta.state === "warning") out.push({ key: "venta", level: "explain", text: venta.detail, tab: "depositos" });
+  const t6 = review.checks.find((c) => c.id === "t6");
+  if (t6 && t6.state !== "ok" && t6.state !== "neutral" && !review.depositIssues.length) out.push({ key: "t6", level: t6.state === "danger" ? "error" : "explain", text: t6.detail, tab: "depositos" });
+  const add = (issues: ImeIssue[], tab: ReviewTab) => issues.forEach((i) => out.push({ key: i.code, level: i.level, text: i.level === "error" ? i.message : issueFact(i), reason: reasons.get(i.code), tab }));
+  add(review.depositIssues, "depositos");
+  add(review.boletaIssues, "boletas");
+  add(expenseIssues, "guias");
+  return out;
+};
+
 const ActionButton: React.FC<{ icon: React.ReactNode; label: string; onClick: () => void }> = ({ icon, label, onClick }) => (
-  <button type="button" onClick={onClick} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 text-[13px] font-bold text-teal-800 hover:bg-teal-100 [&>svg]:h-4 [&>svg]:w-4">
+  <button type="button" onClick={onClick} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-[13px] font-bold text-slate-700 hover:border-teal-300 hover:text-teal-700 [&>svg]:h-4 [&>svg]:w-4">
     {icon}{label}
   </button>
-);
-
-/** Un mensaje de lo que se encontró, con la explicación del responsable si la dio. */
-const IssueLine: React.FC<{ issue: ImeIssue; reason?: string }> = ({ issue, reason }) => (
-  <li className={`flex gap-2.5 rounded-xl px-3 py-2.5 text-[13.5px] ${issue.level === "error" ? "bg-red-50 text-red-800" : "bg-amber-50 text-amber-900"}`}>
-    {issue.level === "error" ? <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />}
-    <span className="min-w-0">
-      <span className="font-semibold">{issue.level === "error" ? issue.message : issueFact(issue)}</span>
-      {reason && <span className="mt-0.5 block text-slate-700">Explicó: <b>{reason}</b></span>}
-    </span>
-  </li>
-);
-
-const IssueList: React.FC<{ issues: ImeIssue[]; reasons: Map<string, string> }> = ({ issues, reasons }) =>
-  issues.length ? <ul className="space-y-2 border-t border-slate-100 p-4 md:px-5">{issues.map((i) => <IssueLine key={i.code} issue={i} reason={reasons.get(i.code)} />)}</ul> : null;
-
-/** Un dato con su etiqueta, en las rejillas de ventas y boletas. */
-const Fact: React.FC<{ label: string; value: React.ReactNode; hint?: React.ReactNode; tone?: "danger" | "success" }> = ({ label, value, hint, tone }) => (
-  <div className="min-w-0 rounded-xl bg-slate-50 px-3.5 py-3">
-    <p className="text-[11px] font-black uppercase tracking-wider text-slate-400">{label}</p>
-    <p className={`mt-0.5 text-[17px] font-black tabular-nums ${tone === "danger" ? "text-red-600" : tone === "success" ? "text-emerald-700" : "text-slate-900"}`}>{value}</p>
-    {hint && <p className="text-[12px] text-slate-500">{hint}</p>}
-  </div>
 );
 
 const Money: React.FC<{ value: number; strong?: boolean; tone?: "danger" | "success" | "muted" }> = ({ value, strong, tone }) => (
@@ -373,6 +374,7 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
   const [draft, setDraft] = useState<ImeWebData | null>(null);
   const [reg, setReg] = useState<ImeBookRegularization | null | undefined>(undefined);
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [tab, setTab] = useState<ReviewTab>("depositos");
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState<(() => void) | null>(null);
@@ -507,34 +509,44 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
     );
   }
 
+  const tabs: Array<{ id: ReviewTab; label: string; count?: number }> = [
+    { id: "depositos", label: "Depósitos y deudas", count: shownData?.depositos.length },
+    { id: "boletas", label: "Boletas y ventas" },
+    { id: "guias", label: "Guías y gastos" },
+    { id: "anexo", label: "Anexo 06" },
+  ];
+  const observations = shown && review ? observationsOf(review, expenseIssues, reasons) : [];
+  const saleRow = ledger?.rows.find((r) => r.current) ?? null;
+  const boletasCount = webData ? ventasPorBoletas(webData.boletas) : book && book.boletas.al >= book.boletas.del && book.boletas.del > 0 ? book.boletas.al - book.boletas.del + 1 : 0;
+  const navButton = "grid h-9 w-9 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30";
+
   return (
     <div className="space-y-4 pb-28 md:pb-6">
-      {/* Cabecera: el establecimiento, el mes y quién lo registró o corrigió. */}
-      <section className="overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 to-slate-800 text-white shadow-sm">
-        <div className="flex flex-col gap-4 p-4 md:p-5 lg:flex-row lg:items-center">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full border border-teal-400/30 bg-teal-400/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-widest text-teal-300">IME de {periodLabel(period)}</span>
+      {/* Encabezado: quién, qué mes y sus cuatro cifras. Nada más. */}
+      <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-col gap-3 p-4 md:flex-row md:items-start md:justify-between md:p-5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <h2 className="text-[20px] font-black leading-tight text-slate-900 md:text-[22px]">{site.name}</h2>
               <StatusChip label={status.label} tone={status.tone} />
             </div>
-            <h2 className="mt-2 text-[21px] font-black leading-tight md:text-[25px]">{site.name}</h2>
-            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-slate-300">
-              <span className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 font-mono text-[12px] font-bold text-white">{site.code}</span>
-              {site.microred && <span>{site.microred}</span>}
+            <p className="mt-1 text-[13px] text-slate-500">
+              <span className="font-mono font-bold text-slate-700">{site.code}</span>
+              {site.microred ? ` · ${site.microred}` : ""}
+              {meta.length > 0 && <span className="block md:inline">{meta.length ? <span className="hidden md:inline"> · </span> : null}{meta.join(" · ")}</span>}
             </p>
-            {meta.length > 0 && <p className="mt-2 text-[12.5px] text-slate-400">{meta.join(" · ")}</p>}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-xl bg-white/10 p-1">
-              <button type="button" aria-label="Mes anterior" disabled={at <= 0} onClick={() => guard(() => onPeriod(periods[at - 1]))} className="hidden h-9 w-9 place-items-center rounded-lg text-white hover:bg-white/10 disabled:opacity-30 sm:grid"><ChevronLeft className="h-5 w-5" /></button>
-              <CustomSelect size="sm" ariaLabel="Mes" containerClassName="w-40 sm:w-44" value={period} onChange={(p) => guard(() => onPeriod(p))} options={monthOptions} searchable />
-              <button type="button" aria-label="Mes siguiente" disabled={at >= periods.length - 1} onClick={() => guard(() => onPeriod(periods[at + 1]))} className="hidden h-9 w-9 place-items-center rounded-lg text-white hover:bg-white/10 disabled:opacity-30 sm:grid"><ChevronRight className="h-5 w-5" /></button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:flex-nowrap">
+            <div className="flex items-center gap-1 rounded-xl border border-slate-200 p-1 max-sm:min-w-0 max-sm:flex-1">
+              <button type="button" aria-label="Mes anterior" disabled={at <= 0} onClick={() => guard(() => onPeriod(periods[at - 1]))} className={`${navButton} hidden sm:grid`}><ChevronLeft className="h-5 w-5" /></button>
+              <CustomSelect size="sm" ariaLabel="Mes" containerClassName="w-full sm:w-40" value={period} onChange={(p) => guard(() => onPeriod(p))} options={monthOptions} searchable />
+              <button type="button" aria-label="Mes siguiente" disabled={at >= periods.length - 1} onClick={() => guard(() => onPeriod(periods[at + 1]))} className={`${navButton} hidden sm:grid`}><ChevronRight className="h-5 w-5" /></button>
             </div>
             {nav && (
-              <div className="flex items-center gap-1 rounded-xl bg-white/10 p-1">
-                <button type="button" aria-label="Establecimiento anterior" disabled={!nav.prev} onClick={() => nav.prev && guard(nav.prev)} className="grid h-9 w-9 place-items-center rounded-lg text-white hover:bg-white/10 disabled:opacity-30"><ChevronLeft className="h-5 w-5" /></button>
-                <span className="px-1 text-[13px] font-bold tabular-nums text-slate-200">{nav.label}</span>
-                <button type="button" aria-label="Establecimiento siguiente" disabled={!nav.next} onClick={() => nav.next && guard(nav.next)} className="grid h-9 w-9 place-items-center rounded-lg text-white hover:bg-white/10 disabled:opacity-30"><ChevronRight className="h-5 w-5" /></button>
+              <div className="flex items-center gap-1 rounded-xl border border-slate-200 p-1">
+                <button type="button" aria-label="Establecimiento anterior" disabled={!nav.prev} onClick={() => nav.prev && guard(nav.prev)} className={navButton}><ChevronLeft className="h-5 w-5" /></button>
+                <span className="px-1 text-[13px] font-bold tabular-nums text-slate-600">{nav.label}</span>
+                <button type="button" aria-label="Establecimiento siguiente" disabled={!nav.next} onClick={() => nav.next && guard(nav.next)} className={navButton}><ChevronRight className="h-5 w-5" /></button>
               </div>
             )}
             {!supervisor && canEdit && current?.source === "web" && onCorrect && (
@@ -542,17 +554,25 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
             )}
           </div>
         </div>
+        {shown && ledger && (
+          <dl className="grid grid-cols-2 border-t border-slate-100 md:grid-cols-4 md:divide-x md:divide-slate-100">
+            <Figure label="Venta del mes" value={saleRow ? formatSoles(saleRow.debia) : "Sin ventas"} hint={webData ? "según el SISMED" : "depositado + lo que quedó debiendo"} />
+            <Figure label="Depositado" value={formatSoles(ledger.depositado)} hint={shownData!.depositos.length === 1 ? "en 1 T6" : `en ${shownData!.depositos.length} T6`} />
+            <Figure label="Debe al cierre" value={ledger.debe > 0.004 ? formatSoles(ledger.debe) : "No debe"} tone={ledger.debe > 0.004 ? "danger" : "success"} hint={ledger.debe > 0.004 ? monthsLabel(ledger.deudas.map((d) => d.period)) : "todo depositado"} />
+            <Figure label="Boletas" value={boletasCount ? String(boletasCount) : "—"} hint={webData ? `${webData.sismed.ventas} ventas en el SISMED` : book && book.boletas.al > 0 ? `${book.boletas.del} a ${book.boletas.al}` : "sin boletas"} />
+          </dl>
+        )}
       </section>
 
       {!shown ? (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+        <section className="rounded-2xl border border-slate-200 bg-white px-6 py-10 text-center shadow-sm">
           <ClipboardList className="mx-auto h-8 w-8 text-slate-300" />
           <p className="mt-3 text-[17px] font-black text-slate-900">Todavía no está el IME de {periodLabel(period)}</p>
           {!prevExact ? (
             <p className="mt-1 text-[14px] text-slate-600">Primero tiene que estar el de {periodLabel(previousPeriod(period))}, para que los saldos sigan desde ahí.</p>
           ) : supervisor && canEdit ? (
             <>
-              <p className="mt-1 text-[14px] text-slate-600">Puede registrarlo usted con los archivos del SISMED del establecimiento: la venta, las recetas y las guías salen de ahí.</p>
+              <p className="mx-auto mt-1 max-w-md text-[14px] text-slate-600">Puede registrarlo con los archivos del SISMED del establecimiento: la venta, las recetas y las guías salen de ahí.</p>
               <button type="button" onClick={() => setReading(true)} className="mt-4 inline-flex h-11 items-center gap-2 rounded-xl bg-teal-600 px-5 text-[14px] font-bold text-white hover:bg-teal-700"><Database className="h-4 w-4" />Leer el SISMED y registrarlo</button>
             </>
           ) : (
@@ -561,34 +581,34 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
         </section>
       ) : (
         <>
-          {review && (
-            <KpiStrip cols="md:grid-cols-2 xl:grid-cols-4">
-              {review.checks.map((c) => (
-                <KpiCard
-                  key={c.id}
-                  watermark
-                  hintWrap
-                  tone={CHECK_TONE[c.state]}
-                  icon={c.id === "deuda" && c.state === "ok" ? <CheckCircle2 /> : CHECK_ICON[c.id]}
-                  label={c.label}
-                  value={c.value}
-                  hint={c.detail}
-                  onClick={() => document.getElementById(CHECK_PANEL[c.id])?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                />
-              ))}
-            </KpiStrip>
+          {/* Lo que no cuadra, en una sola lista; sin nada que revisar, una línea. */}
+          {observations.length ? (
+            <section className="rounded-2xl border border-amber-200 bg-amber-50/60 px-4 py-3 md:px-5">
+              <p className="flex items-center gap-2 text-[14px] font-black text-amber-900"><AlertTriangle className="h-4 w-4 text-amber-600" />{observations.length === 1 ? "1 cosa por revisar" : `${observations.length} cosas por revisar`}</p>
+              <ul className="mt-2 space-y-1.5">
+                {observations.map((o) => (
+                  <li key={o.key} className="flex items-start gap-3 text-[13.5px]">
+                    <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${o.level === "error" ? "bg-red-500" : "bg-amber-500"}`} />
+                    <span className="min-w-0 flex-1 text-slate-700">
+                      {o.text}
+                      {o.reason && <span className="text-slate-500"> — explicó: <b className="font-semibold text-slate-700">{o.reason}</b></span>}
+                    </span>
+                    {o.tab !== tab && <button type="button" onClick={() => setTab(o.tab)} className="shrink-0 text-[13px] font-bold text-teal-700 hover:underline">Ver</button>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : (
+            <p className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-[14px] font-bold text-emerald-800 md:px-5"><CheckCircle2 className="h-4 w-4" />Todo cuadra: depósitos, boletas y T6 sin observaciones.</p>
           )}
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
-            <div className="min-w-0 space-y-4">
-              {/* Los T6 */}
+          <UnderlineTabs label="Partes del IME" value={tab} onChange={setTab} tabs={tabs} />
+
+          {tab === "depositos" && (
+            <div className="space-y-4">
               <Panel
-                id="ime-t6"
-                icon={<Landmark />}
-                title="Depósitos en el banco (T6)"
-                subtitle={shownData!.depositos.length
-                  ? `${shownData!.depositos.length === 1 ? "1 T6" : `${shownData!.depositos.length} T6`} · ${formatSoles(sumDeposits(shownData!.depositos))}${book ? " · el libro no dice qué pagó cada uno: lo pagado está en la cuenta del mes" : ""}`
-                  : "Sin depósitos"}
+                title="T6 del mes"
+                subtitle={book && shownData!.depositos.length ? "El libro no dice qué pagó cada T6: lo pagado está en la cuenta de abajo." : undefined}
                 action={editable ? <ActionButton icon={<Plus />} label="Agregar T6" onClick={() => setDialog({ kind: "t6", index: null })} /> : undefined}
               >
                 {shownData!.depositos.length === 0 ? <Empty>{book?.noVenta ? "No hubo venta este mes." : "No registró depósitos este mes."}</Empty> : (
@@ -605,18 +625,18 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {t6Sort.sorted.map(({ d, i }) => (
-                          <tr key={`${d.numero}-${i}`} onClick={editable ? () => setDialog({ kind: "t6", index: i }) : undefined} className={`h-[54px] ${editable ? "cursor-pointer hover:bg-teal-50/40" : ""}`}>
-                            <td className="px-4"><span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[13px] font-bold text-slate-800">{d.numero || "—"}</span></td>
-                            <td className="px-4 text-slate-700">{dayLabel(d.fecha)}</td>
+                          <tr key={`${d.numero}-${i}`} onClick={editable ? () => setDialog({ kind: "t6", index: i }) : undefined} className={`h-[52px] ${editable ? "group cursor-pointer hover:bg-slate-50" : ""}`}>
+                            <td className="px-4 font-mono font-bold text-slate-800">{d.numero || "—"}</td>
+                            <td className="px-4 text-slate-600">{dayLabel(d.fecha)}</td>
                             {!book && <td className="px-4 py-2"><PaysChips deposit={d} period={period} /></td>}
-                            <td className="px-4 text-right"><Money value={d.importe} strong /></td>
-                            {editable && <td className="px-3 text-right"><Pencil className="ml-auto h-4 w-4 text-teal-600" /></td>}
+                            <td className="px-4 text-right"><Money value={d.importe} /></td>
+                            {editable && <td className="w-12 px-3 text-right"><Pencil className="ml-auto h-4 w-4 text-slate-300 group-hover:text-teal-600" /></td>}
                           </tr>
                         ))}
                       </tbody>
                       <tfoot>
-                        <tr className="border-t border-slate-200 bg-slate-50/70">
-                          <td colSpan={book ? 2 : 3} className="px-4 py-2.5 text-[12px] font-black uppercase tracking-wider text-slate-500">Total depositado</td>
+                        <tr className="border-t border-slate-200">
+                          <td colSpan={book ? 2 : 3} className="px-4 py-3 text-[13px] font-bold text-slate-600">Total depositado</td>
                           <td className="px-4 text-right"><Money value={sumDeposits(shownData!.depositos)} strong /></td>
                           {editable && <td />}
                         </tr>
@@ -632,85 +652,71 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                               {!book && <div className="mt-1.5"><PaysChips deposit={d} period={period} /></div>}
                             </div>
                             <Money value={d.importe} strong />
-                            {editable && <Pencil className="mt-0.5 h-4 w-4 shrink-0 text-teal-600" />}
                           </button>
                         </li>
                       ))}
+                      <li className="flex items-center justify-between px-4 py-3 text-[13.5px]"><span className="font-bold text-slate-600">Total depositado</span><Money value={sumDeposits(shownData!.depositos)} strong /></li>
                     </ul>
                   </>
                 )}
-                <IssueList issues={review?.depositIssues ?? []} reasons={reasons} />
               </Panel>
 
-              {/* La cuenta */}
               {ledger && (
                 <Panel
-                  id="ime-cuenta"
-                  icon={<Banknote />}
-                  title="Lo que tenía que depositar"
-                  subtitle={ledger.debe > 0.004 ? <span className="font-bold text-red-600">Debe {formatSoles(ledger.debe)} al cerrar {monthName(period)}</span> : "No debe nada al cerrar el mes"}
+                  title="Cuenta del mes"
+                  subtitle="Lo que tenía que depositar, lo que pagó y lo que queda"
                   action={regEditable ? <ActionButton icon={<Pencil />} label="Regularizar" onClick={() => setDialog({ kind: "regularizar" })} /> : undefined}
                 >
                   <LedgerTable ledger={ledger} period={period} />
-                  {book && (
-                    <div className="space-y-2 border-t border-slate-100 p-4 text-[13px] md:px-5">
-                      {shownBook?.regularizado ? (
-                        <p className="rounded-xl bg-teal-50 px-3 py-2 text-teal-900"><b>Regularizado por la UNGET.</b>{shownBook.regularizado.nota ? ` ${shownBook.regularizado.nota}` : ""}</p>
-                      ) : null}
-                      {book.regularizacion
-                        ? <p className="rounded-xl bg-slate-50 px-3 py-2 text-slate-600"><b>El libro dice:</b> {book.regularizacion}</p>
-                        : !shownBook?.regularizado && <p className="text-slate-500">El libro no anotó regularizaciones este mes.</p>}
-                      {ledger.rows.some((r) => r.deducido) && !shownBook?.regularizado && (
-                        <p className="text-slate-500">«Deducido»: el libro no anotó el pago, pero lo depositado es justo esa deuda.</p>
-                      )}
+                  {book && (book.regularizacion || shownBook?.regularizado || ledger.rows.some((r) => r.deducido)) && (
+                    <div className="space-y-1.5 border-t border-slate-100 px-4 py-3 text-[13px] text-slate-600 md:px-5">
+                      {shownBook?.regularizado && <p><b className="text-teal-800">Regularizado por la UNGET.</b>{shownBook.regularizado.nota ? ` ${shownBook.regularizado.nota}` : ""}</p>}
+                      {book.regularizacion && <p><b>El libro dice:</b> {book.regularizacion}</p>}
+                      {ledger.rows.some((r) => r.deducido) && !shownBook?.regularizado && <p className="text-slate-500">«Deducido»: el libro no anotó el pago, pero lo depositado es justo esa deuda.</p>}
                     </div>
                   )}
                 </Panel>
               )}
+            </div>
+          )}
 
-              {/* Boletas */}
+          {tab === "boletas" && (
+            <div className="space-y-4">
               <Panel
-                id="ime-boletas"
-                icon={<Receipt />}
                 title="Boletas de venta"
-                subtitle={review?.checks.find((c) => c.id === "boletas")?.detail}
                 action={editable && hadSales ? <ActionButton icon={<Pencil />} label="Corregir" onClick={() => setDialog({ kind: "boletas" })} /> : undefined}
               >
                 {webData ? <WebBoletas data={webData} prevLast={prevExact ? lastBoletaOf(prevExact) : null} hadSales={hadSales} /> : book ? <BookBoletas book={book} prevLast={prevPresent ? lastBoletaOf(prevPresent) : null} /> : null}
-                <IssueList issues={review?.boletaIssues ?? []} reasons={reasons} />
               </Panel>
-
-              {/* Lo que dice el SISMED */}
               <Panel
-                icon={<FileText />}
-                title={webData ? "Ventas y recetas del SISMED" : "Ventas y recetas"}
-                subtitle={webData ? `Leído del SISMED ${momentLabel(webData.sismed.leidoEl)}` : "Como las anotó el libro"}
+                title={webData ? "Ventas y recetas del SISMED" : "Ventas y recetas del libro"}
+                subtitle={webData ? `Leído ${momentLabel(webData.sismed.leidoEl)}` : undefined}
                 action={editable ? <ActionButton icon={<RefreshCw />} label="Volver a leer" onClick={() => setReading(true)} /> : undefined}
               >
                 {webData ? (
-                  <div className="grid grid-cols-2 gap-2 p-4 md:grid-cols-3 md:px-5">
-                    <Fact label="Venta del mes" value={formatSoles(webData.sismed.venta)} hint="venta × precio" />
-                    <Fact label="Ventas con boleta" value={webData.sismed.ventas} hint="recetas de venta" />
-                    <Fact label="Recetas SIS" value={webData.sismed.recetas.sis} hint={`consumo ${formatSoles(webData.sismed.sis)}`} />
-                    <Fact label="Intervención sanitaria" value={webData.sismed.recetas.interv} hint={`consumo ${formatSoles(webData.sismed.interv)}`} />
-                    <Fact label="Exoneraciones" value={webData.sismed.recetas.exoneraciones} />
-                    <Fact label="Donaciones" value={webData.sismed.recetas.donaciones} />
-                  </div>
+                  <DefList rows={[
+                    ["Venta del mes (venta × precio)", formatSoles(webData.sismed.venta)],
+                    ["Ventas con boleta", webData.sismed.ventas],
+                    ["Recetas SIS", `${webData.sismed.recetas.sis} · consumo ${formatSoles(webData.sismed.sis)}`],
+                    ["Recetas de intervención sanitaria", `${webData.sismed.recetas.interv} · consumo ${formatSoles(webData.sismed.interv)}`],
+                    ["Exoneraciones", webData.sismed.recetas.exoneraciones],
+                    ["Donaciones", webData.sismed.recetas.donaciones],
+                  ]} />
                 ) : book ? <BookRecipes book={book} /> : null}
               </Panel>
+            </div>
+          )}
 
-              {/* Guías */}
-              <Panel icon={<Truck />} title="Guías SISMED del almacén" subtitle="Bajan el reembolso SIS pendiente">
+          {tab === "guias" && (
+            <div className="space-y-4">
+              <Panel title="Guías SISMED del almacén" subtitle="Bajan el reembolso SIS pendiente">
                 <SimpleTable
                   empty="No le llegaron guías SISMED este mes."
                   head={["Fecha", "Guía", "Importe"]}
                   rows={(webData ? webData.sismed.guias : book?.guias ?? []).map((g, i) => ({ key: `${g.numero}-${i}`, cells: [dayLabel(g.fecha), <span key="n" className="font-mono">{g.numero}</span>], sort: [g.fecha, g.numero], amount: g.importe }))}
                 />
               </Panel>
-
-              {/* Gastos del 10 % */}
               <Panel
-                icon={<ShoppingBag />}
                 title="Gastos con el 10 %"
                 subtitle={result ? `Tenía ${formatSoles(result.bloque10.disponible)} para gastos` : undefined}
                 action={editable ? <ActionButton icon={<Plus />} label="Agregar gasto" onClick={() => setDialog({ kind: "gasto", index: null })} /> : undefined}
@@ -720,33 +726,19 @@ export const ImeReview: React.FC<ImeReviewProps> = ({ username, site, period, re
                   head={["Fecha", "Detalle", "Importe"]}
                   rows={shownData!.gastos.map((g, i) => ({ key: String(i), cells: [dayLabel(g.fecha), <span key="d">{g.detalle} <span className="text-slate-400">{g.documento}</span></span>], sort: [g.fecha, g.detalle], amount: g.importe, onClick: editable ? () => setDialog({ kind: "gasto", index: i }) : undefined }))}
                 />
-                <IssueList issues={expenseIssues} reasons={reasons} />
               </Panel>
-
-              {webData && webData.explicaciones.length > 0 && (
-                <Panel icon={<MessageSquareText />} title="Lo que explicó el responsable" subtitle="Al registrar, cada cosa rara se explica">
-                  <ul className="space-y-2 p-4 md:px-5">
-                    {webData.explicaciones.map((e) => (
-                      <li key={e.code} className="rounded-xl bg-amber-50 px-3 py-2.5 text-[13.5px] text-slate-700">{e.message} <b className="text-slate-900">— {e.reason}</b></li>
-                    ))}
-                  </ul>
-                </Panel>
-              )}
             </div>
+          )}
 
-            {/* El Anexo 06 */}
-            <aside className="space-y-4 lg:sticky lg:top-4 lg:self-start">
-              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <header className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
-                  <BookOpen className="h-4 w-4 text-teal-600" />
-                  <h3 className="text-[14px] font-black text-slate-900">Cifras del Anexo 06</h3>
-                </header>
+          {tab === "anexo" && (
+            <Panel title="Cifras del Anexo 06" subtitle={result ? "Calculadas con lo registrado y el mes anterior" : book ? "Tal como las guardó el libro" : undefined}>
+              <div className="mx-auto max-w-2xl">
                 {result ? <ImeSummary result={result} /> : current && book ? <BookBalances current={current} prev={prevPresent} /> : (
-                  <p className="p-4 text-[13px] text-slate-500">Falta el IME de {periodLabel(previousPeriod(period))} para calcular los saldos.</p>
+                  <Empty>Falta el IME de {periodLabel(previousPeriod(period))} para calcular los saldos.</Empty>
                 )}
-              </section>
-            </aside>
-          </div>
+              </div>
+            </Panel>
+          )}
         </>
       )}
 
@@ -824,7 +816,7 @@ const PaysChips: React.FC<{ deposit: ImeDeposit; period: ImePeriod }> = ({ depos
   return (
     <span className="flex flex-wrap gap-1.5">
       {pays.map((p) => (
-        <span key={p.period} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold ${p.period === period ? "bg-teal-50 text-teal-800 ring-1 ring-teal-200" : "bg-red-50 text-red-700 ring-1 ring-red-200"}`}>
+        <span key={p.period} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-bold ${p.period === period ? "bg-teal-50 text-teal-800" : "bg-slate-100 text-slate-700"}`}>
           {p.period === period ? `Venta de ${monthName(period)}` : `Deuda de ${periodLabel(p.period)}`}
           {pays.length > 1 && <span className="tabular-nums opacity-80">· {formatSoles(p.amount)}</span>}
         </span>
@@ -853,7 +845,7 @@ const LedgerTable: React.FC<{ ledger: ImeLedger; period: ImePeriod }> = ({ ledge
           {ledger.rows.map((r) => (
             <tr key={r.period} className="h-[52px]">
               <td className="px-4">
-                <span className={`font-bold ${r.current ? "text-slate-800" : "text-red-700"}`}>{label(r)}</span>
+                <span className="font-semibold text-slate-800">{label(r)}</span>
                 {r.deducido && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500">deducido</span>}
               </td>
               <td className="px-4 text-right"><Money value={r.debia} /></td>
@@ -877,7 +869,7 @@ const LedgerTable: React.FC<{ ledger: ImeLedger; period: ImePeriod }> = ({ ledge
       <ul className="divide-y divide-slate-100 md:hidden">
         {ledger.rows.map((r) => (
           <li key={r.period} className="px-4 py-3">
-            <p className={`text-[14px] font-bold ${r.current ? "text-slate-800" : "text-red-700"}`}>{label(r)}{r.deducido ? " · deducido" : ""}</p>
+            <p className="text-[14px] font-bold text-slate-800">{label(r)}{r.deducido ? " · deducido" : ""}</p>
             <div className="mt-1 grid grid-cols-3 gap-2 text-[12.5px]">
               <span><span className="block text-slate-400">Debía</span><Money value={r.debia} /></span>
               <span><span className="block text-slate-400">Pagó</span><Money value={r.pago} tone={r.pago > 0.004 ? "success" : "muted"} /></span>
@@ -894,32 +886,32 @@ const LedgerTable: React.FC<{ ledger: ImeLedger; period: ImePeriod }> = ({ ledge
 const WebBoletas: React.FC<{ data: ImeWebData; prevLast: { serie: string; al: number } | null; hadSales: boolean }> = ({ data, prevLast, hadSales }) => {
   if (!hadSales) return <Empty>Sin ventas en el SISMED: no se piden boletas.</Empty>;
   const ventas = ventasPorBoletas(data.boletas);
+  const same = ventas === data.sismed.ventas;
   return (
-    <div className="space-y-3 p-4 md:px-5">
+    <>
       {data.boletas.rangos.length ? (
-        <div className="overflow-hidden rounded-xl border border-slate-200">
-          <table className="w-full text-[13.5px]">
-            <thead className="bg-slate-50"><tr><TableHeaderCell>Serie</TableHeaderCell><TableHeaderCell align="right">Primera</TableHeaderCell><TableHeaderCell align="right">Última</TableHeaderCell><TableHeaderCell align="right">Usadas</TableHeaderCell></tr></thead>
-            <tbody className="divide-y divide-slate-100">
-              {data.boletas.rangos.map((r, i) => (
-                <tr key={i} className="h-11">
-                  <td className="px-4 font-mono font-bold">{r.serie || "—"}</td>
-                  <td className="px-4 text-right font-mono">{r.del || "—"}</td>
-                  <td className="px-4 text-right font-mono">{r.al || "—"}</td>
-                  <td className="px-4 text-right font-bold tabular-nums">{r.al >= r.del && r.del > 0 ? r.al - r.del + 1 : 0}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : <p className="text-[13.5px] font-semibold text-red-700">No escribió boletas.</p>}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        <Fact label="Anuladas" value={data.boletas.anuladas} hint="o de exoneración" />
-        <Fact label="Ventas por boletas" value={ventas} tone={ventas === data.sismed.ventas ? "success" : "danger"} />
-        <Fact label="Ventas en el SISMED" value={data.sismed.ventas} />
-        <Fact label="Mes anterior" value={prevLast ? prevLast.al : "—"} hint={prevLast ? `terminó en esa boleta (serie ${prevLast.serie})` : "sin boletas"} />
+        <table className="w-full text-[13.5px]">
+          <thead className="bg-slate-50"><tr><TableHeaderCell>Serie</TableHeaderCell><TableHeaderCell align="right">Primera</TableHeaderCell><TableHeaderCell align="right">Última</TableHeaderCell><TableHeaderCell align="right">Usadas</TableHeaderCell></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {data.boletas.rangos.map((r, i) => (
+              <tr key={i} className="h-11">
+                <td className="px-4 font-mono font-bold">{r.serie || "—"}</td>
+                <td className="px-4 text-right font-mono">{r.del || "—"}</td>
+                <td className="px-4 text-right font-mono">{r.al || "—"}</td>
+                <td className="px-4 text-right tabular-nums">{r.al >= r.del && r.del > 0 ? r.al - r.del + 1 : 0}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : <Empty>No escribió boletas.</Empty>}
+      <div className="border-t border-slate-100">
+        <DefList rows={[
+          ["Anuladas o de exoneración", data.boletas.anuladas],
+          ["Ventas por boletas", <span key="v" className={same ? "text-emerald-700" : "text-red-600"}>{ventas}{same ? " · coinciden con el SISMED" : ` · el SISMED tiene ${data.sismed.ventas}`}</span>],
+          ["El mes anterior terminó en", prevLast ? `${prevLast.al} (serie ${prevLast.serie})` : "—"],
+        ]} />
       </div>
-    </div>
+    </>
   );
 };
 
@@ -927,35 +919,32 @@ const BookBoletas: React.FC<{ book: ImeBookData; prevLast: { serie: string; al: 
   const b = book.boletas;
   if (!(b.al > 0)) return <Empty>{book.noVenta ? "No hubo venta este mes." : "El libro no anota boletas este mes."}</Empty>;
   return (
-    <div className="grid grid-cols-2 gap-2 p-4 md:grid-cols-4 md:px-5">
-      <Fact label="Serie" value={<span className="font-mono">{b.serie || "—"}</span>} />
-      <Fact label="Boletas" value={<span className="font-mono">{b.del} a {b.al}</span>} hint={`${b.al - b.del + 1} usadas`} />
-      <Fact label="Anuladas" value={b.anuladas} hint={b.externas ? `${b.externas} externas` : undefined} />
-      <Fact label="Mes anterior" value={prevLast ? prevLast.al : "—"} hint={prevLast ? `terminó en esa boleta (serie ${prevLast.serie})` : "sin boletas"} />
-    </div>
+    <DefList rows={[
+      ["Serie", <span key="s" className="font-mono">{b.serie || "—"}</span>],
+      ["Boletas", `${b.del} a ${b.al} · ${b.al - b.del + 1} usadas`],
+      ["Anuladas", b.externas ? `${b.anuladas} · ${b.externas} externas` : b.anuladas],
+      ["El mes anterior terminó en", prevLast ? `${prevLast.al} (serie ${prevLast.serie})` : "—"],
+    ]} />
   );
 };
 
 const BookRecipes: React.FC<{ book: ImeBookData }> = ({ book }) => {
   const rows: Array<[string, keyof ImeBookData["emitidas"]]> = [["Por demanda", "demanda"], ["SIS", "sis"], ["Intervención sanitaria", "interv"], ["Exoneraciones", "exoneraciones"], ["Donaciones", "donaciones"]];
   return (
-    <div className="p-4 md:px-5">
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
-        <Fact label="Depositado (venta del libro)" value={formatSoles(book.venta)} />
-        <Fact label="Consumo SIS valorizado" value={formatSoles(book.consumoSis)} />
-        <Fact label="Consumo intervención" value={formatSoles(book.consumoInterv)} />
-      </div>
-      <div className="mt-3 overflow-hidden rounded-xl border border-slate-200">
-        <table className="w-full text-[13.5px]">
-          <thead className="bg-slate-50"><tr><TableHeaderCell>Recetas</TableHeaderCell><TableHeaderCell align="right">Emitidas</TableHeaderCell><TableHeaderCell align="right">Dispensadas</TableHeaderCell></tr></thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map(([label, key]) => (
-              <tr key={key} className="h-10"><td className="px-4">{label}</td><td className="px-4 text-right tabular-nums">{book.emitidas[key]}</td><td className="px-4 text-right tabular-nums">{book.dispensadas[key]}</td></tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <>
+      <DefList rows={[
+        ["Depositado (la venta del libro)", formatSoles(book.venta)],
+        ["Consumo SIS valorizado", formatSoles(book.consumoSis)],
+      ]} />
+      <table className="w-full border-t border-slate-100 text-[13.5px]">
+        <thead className="bg-slate-50"><tr><TableHeaderCell>Recetas</TableHeaderCell><TableHeaderCell align="right">Emitidas</TableHeaderCell><TableHeaderCell align="right">Dispensadas</TableHeaderCell></tr></thead>
+        <tbody className="divide-y divide-slate-100">
+          {rows.map(([label, key]) => (
+            <tr key={key} className="h-10"><td className="px-4 text-slate-600">{label}</td><td className="px-4 text-right tabular-nums">{book.emitidas[key]}</td><td className="px-4 text-right tabular-nums">{book.dispensadas[key]}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 };
 
