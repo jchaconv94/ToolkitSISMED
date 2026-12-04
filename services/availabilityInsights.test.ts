@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { StockStatus } from "../types";
 import type { AvailabilityItem } from "./availabilityReport";
 import {
-  abcXyzReport, asSupplier, expiresBy, lotExpiryOf, hasOutflows, isStill, lotRiskReport, overstockAtRisk, consumptionReport, isSeparateSite, planUsage, redistributionPlan, siteGapReport, lotRiskOf, pharmacyKind, overstockReport, peakOf, productGapReport, variationOf, warehouseReport, xyzOf,
+  abcXyzReport, asSupplier, expiresBy, lotExpiryOf, mergeSameLots, hasOutflows, isStill, lotRiskReport, overstockAtRisk, consumptionReport, isSeparateSite, planUsage, redistributionPlan, siteGapReport, lotRiskOf, pharmacyKind, overstockReport, peakOf, productGapReport, variationOf, warehouseReport, xyzOf,
 } from "./availabilityInsights";
 
 const today = new Date(2026, 9, 7);
@@ -37,6 +37,21 @@ describe("riesgo de vencimiento por lote (FEFO)", () => {
     ] });
     const rows = lotRiskOf(it, today);
     expect(rows.map((r) => [r.lot.lot, r.atRisk])).toEqual([["B", 20]]);
+  });
+
+  it("el mismo lote en varias farmacias del hospital es una sola fila, con el mismo riesgo", () => {
+    const d = inMonths(6);
+    const it = item({ cpa: 3.8, lots: [
+      { lot: "220529B", expiry: d, balance: 62, site: "06502F01" },
+      { lot: "220529B", expiry: new Date(d), balance: 9, site: "06502F03" },
+      { lot: "220529B", expiry: new Date(d), balance: 8, site: "06502F04" },
+      { lot: "X", expiry: inMonths(30), balance: 16, site: "06502F01" },
+    ] });
+    const merged = mergeSameLots(it);
+    expect(merged.lots.map((l) => [l.lot, l.balance, l.site])).toEqual([["220529B", 79, "06502F01, 06502F03, 06502F04"], ["X", 16, "06502F01"]]);
+    const sum = (rows: ReturnType<typeof lotRiskOf>) => rows.reduce((a, r) => a + r.atRisk, 0);
+    expect(sum(lotRiskOf(merged, today))).toBe(sum(lotRiskOf(it, today)));
+    expect(mergeSameLots(merged)).toBe(merged);
   });
 
   it("todos los lotes (para «Vence hasta»): los que se usan a tiempo quedan con 0 en riesgo", () => {
