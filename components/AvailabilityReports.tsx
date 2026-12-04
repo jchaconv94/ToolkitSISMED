@@ -85,7 +85,7 @@ export interface PlanEdit {
 }
 export type PlanEdits = Record<string, PlanEdit>;
 
-export type ReportTab = "summary" | "establishments" | "gaps" | "expiry" | "consumption" | "abc" | "overstock" | "redistribution" | "warehouse";
+export type ReportTab = "summary" | "establishments" | "gaps" | "expiry" | "consumption" | "abc" | "overstock" | "redistribution" | "warehouse" | "attention";
 
 const DEFAULT_PAGE_SIZE = 25;
 export const MONTH_SHORT = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"];
@@ -113,7 +113,7 @@ export const pctText = (pct: number) => `${pct.toFixed(1).replace(".", ",")} %`;
 export const money = (v: number) => `S/ ${formatNumber(Math.round(v))}`;
 /** Soles en corto para etiquetas de gráficos: S/ 398 mil, S/ 1,2 M. */
 export const moneyShort = (v: number) => (Math.abs(v) >= 1e6 ? `S/ ${formatNumber(v / 1e6, 1)} M` : Math.abs(v) >= 1e5 ? `S/ ${formatNumber(v / 1e3)} mil` : `S/ ${formatNumber(Math.round(v))}`);
-const dec = (v: number) => (Number.isFinite(v) ? formatOneDecimal(v).replace(".", ",") : "—");
+export const dec = (v: number) => (Number.isFinite(v) ? formatOneDecimal(v).replace(".", ",") : "—");
 export const dateText = (d: Date | null) => (d ? `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}` : "—");
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -162,7 +162,7 @@ const xLotSite = <T,>(ctx: ReportContext, get: (r: T) => { item: AvailabilityIte
 /** ¿Es un puesto comunal (o una F02+ sin tipo)? Se evalúa aparte de la F01. */
 const separateOf = (ctx: ReportContext) => (code: string) => isSeparateSite(code, ctx.facilityType(code));
 
-const ProductCell: React.FC<{ code: string; description: string; sub?: string }> = ({ code, description, sub }) => (
+export const ProductCell: React.FC<{ code: string; description: string; sub?: string }> = ({ code, description, sub }) => (
   <span className="flex min-w-0 items-start gap-2">
     <CodeChip code={code} />
     <span className="min-w-0">
@@ -252,6 +252,8 @@ export interface Column<T> {
    * tabla entre con el menú lateral abierto (pedido del usuario del 2026-12-01).
    */
   hideBelow?: number;
+  /** Columna angosta (cifras cortas, como cada mes de consumo): menos relleno y letra de 12 px. */
+  tight?: boolean;
 }
 
 /* ---------------------------------------------------------------- Excel de una tabla */
@@ -296,7 +298,7 @@ const xCounts = <T,>(get: (r: T) => Pick<StatusCounts, "desabastecido" | "substo
 ];
 
 /** Descarga lo que muestra la tabla (con su búsqueda, filtro y orden) en un Excel de una hoja. */
-const downloadTableExcel = async <T,>(spec: ExcelSpec<T>, rows: T[]) => {
+export const downloadTableExcel = async <T,>(spec: ExcelSpec<T>, rows: T[]) => {
   const wb = buildTableWorkbook([{
     name: spec.name,
     title: spec.title,
@@ -491,7 +493,7 @@ export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card,
                 <tr>
                   {subRows && <th className={`${tableHeadCellClass} w-10 px-2 py-3`} aria-label="Desplegar" />}
                   {shown.map((c) => (
-                    <th key={c.key} aria-sort={c.sort ? ariaSort(headSort(c.key).dir) : undefined} className={`${tableHeadCellClass} ${tableHeadTextClass} px-2 py-3 ${headAlignClass(alignOf(c.key))}`}>{head(c)}</th>
+                    <th key={c.key} aria-sort={c.sort ? ariaSort(headSort(c.key).dir) : undefined} className={`${tableHeadCellClass} ${tableHeadTextClass} ${c.tight ? "px-1" : "px-2"} py-3 ${headAlignClass(alignOf(c.key))}`}>{head(c)}</th>
                   ))}
                 </tr>
               </thead>
@@ -501,7 +503,7 @@ export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card,
                   const kids = subRows?.(row);
                   const open = !!kids?.length && openRows.has(key);
                   const cells = (r: T, child: boolean) => shown.map((c, ci) => (
-                    <td key={c.key} className={`px-2 py-2 text-[13px] text-slate-700 ${alignOf(c.key) === "center" ? "whitespace-nowrap text-center" : ""} ${child && ci === 0 ? "pl-8" : ""}`}>{c.render(r)}</td>
+                    <td key={c.key} className={`${c.tight ? "px-1 text-[12px]" : "px-2 text-[13px]"} py-2 text-slate-700 ${alignOf(c.key) === "center" ? "whitespace-nowrap text-center" : ""} ${child && ci === 0 ? "pl-8" : ""}`}>{c.render(r)}</td>
                   ));
                   return (
                     <React.Fragment key={key}>

@@ -17,7 +17,8 @@ export type FolderKind = SourceKind | "ime";
 
 export const SOURCE_FILES: Record<FolderKind, { required: string[]; optional: string[] }> = {
   // MTIPOCONP: el nombre del concepto de cada guía (2026-12-01).
-  warehouse: { required: ["TMOVIM.DBF", "TMOVIMDET.DBF"], optional: ["MALMACEN.DBF", "MPRODUCTO.DBF", "MTIPOCONP.DBF"] },
+  // MSTKALMDE: el stock actual por lote, para la atención de esenciales de Disponibilidad (2026-12-04).
+  warehouse: { required: ["TMOVIM.DBF", "TMOVIMDET.DBF"], optional: ["MALMACEN.DBF", "MPRODUCTO.DBF", "MTIPOCONP.DBF", "MSTKALMDE.DBF"] },
   // MPRODUCTO del SISMED del ICI: el catálogo del almacén solo trae lo que el almacén maneja, y
   // un producto que el establecimiento ingresó sin guía salía sin nombre (2026-11-05).
   // TFORMATO: las recetas del mes de cada farmacia, para el ICI en PDF; MALMACEN: el nombre de

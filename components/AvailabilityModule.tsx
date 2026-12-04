@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner";
 import {
   Activity, AlertTriangle, BarChart3, Building2, CalendarClock, CheckCircle2, Download, FileSpreadsheet, History, LayoutDashboard, ListChecks, Loader2, MoreVertical, PackageX, RefreshCw, Repeat2, SearchX, Settings2, TrendingUp, Upload, Warehouse, X,
+  PackageCheck,
 } from "lucide-react";
 import { EMPTY_SITES, availabilitySitesApi, isOutOfAnalysis, type SitesState } from "../services/availabilitySites";
 import { AvailabilitySitesDialog, type SiteOption } from "./AvailabilitySitesDialog";
@@ -39,6 +40,7 @@ import {
   AbcReport, ConsumptionReport, drawerNav, EstablishmentDetail, EstablishmentsReport, ExpiryReport, GapsReport, OverstockReport, ProductDrawer, ProductGapDrawer, RedistributionReport, SummaryReport, WarehouseReport,
   type PlanEdits, type ReportContext, type ReportTab,
 } from "./AvailabilityReports";
+import { EssentialAttentionReport } from "./EssentialAttentionReport";
 
 /**
  * Disponibilidad de productos por establecimiento (2026-10-06; tablero rediseñado el
@@ -98,6 +100,7 @@ const TABS: Array<{ id: ReportTab; label: string; icon: React.ReactNode }> = [
   { id: "overstock", label: "Sobrestock", icon: <PackageX className="h-4 w-4" /> },
   { id: "redistribution", label: "Redistribución", icon: <Repeat2 className="h-4 w-4" /> },
   { id: "warehouse", label: "Almacén", icon: <Warehouse className="h-4 w-4" /> },
+  { id: "attention", label: "Atención de esenciales", icon: <PackageCheck className="h-4 w-4" /> },
 ];
 
 /* ---------------------------------------------------------------- Carga de archivos */
@@ -1086,6 +1089,14 @@ export const AvailabilityModule: React.FC = () => {
           {tab === "overstock" && <OverstockReport ctx={ctx} />}
           {tab === "redistribution" && <RedistributionReport ctx={ctx} />}
           {tab === "warehouse" && <WarehouseReport ctx={ctx} onProduct={(g, list) => setGap(g, list ?? [g])} />}
+          {tab === "attention" && (
+            <EssentialAttentionReport
+              ctx={ctx}
+              items={source?.classified === false || !computed ? [] : [...computed.essential, ...computed.outEssential]}
+              cut={cut}
+              username={user?.username || ""}
+            />
+          )}
       </div>
 
       <ProductGapDrawer ctx={ctx} gap={product ? null : gap} onClose={closeGap} nav={gapState ? drawerNav(gapState.gap, gapState.list, (g) => setGap(g)) : undefined} />
