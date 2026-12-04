@@ -11,7 +11,7 @@ import { monthsCount } from "../services/availabilityHistory";
 import { CustomSelect } from "./ui/CustomSelect";
 import {
   TFORMDET_OUTFLOWS,
-  DME_LEVEL_LABEL, averageConsumption, type AvailabilityItem, type AvailabilityReport, type StatusCounts, type EstablishmentSummary, type LevelThresholds, type MicroredSummary, type WarehouseItem,
+  DME_LEVEL_LABEL, averageConsumption, type AvailabilityItem, type Lot, type AvailabilityReport, type StatusCounts, type EstablishmentSummary, type LevelThresholds, type MicroredSummary, type WarehouseItem,
 } from "../services/availabilityReport";
 import {
   isStill, PEAK_MIN_MONTHS, expiresBy, expiresByDate, lotExpiryOf, mergeSameLots,
@@ -2187,9 +2187,37 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
       </span>
     ) },
     { key: "excess", label: "Excedente", align: "right", sort: (r) => r.excess, firstDir: "desc", render: (r) => <span className="font-mono font-bold text-blue-700">{formatNumber(r.excess)}</span> },
-    ...(until ? [{ key: "expiry", label: "Vence primero", sort: (r: OverstockRow) => r.item.nearestExpiry?.getTime() ?? null, render: (r: OverstockRow) => <span className="whitespace-nowrap">{dateText(r.item.nearestExpiry)}</span> }] : []),
     { key: "value", label: "Inmovilizado", align: "right", sort: (r) => r.value, firstDir: "desc", render: (r) => <span className="font-mono font-bold text-slate-900">{money(r.value)}</span> },
   ];
+  // Con «Vence hasta», la tabla y el Excel son los lotes que vencen hasta ese mes, cada uno con su
+  // saldo (2026-12-04: con el producto y «Vence primero» parecía que todo el stock vencía ese día).
+  // El mismo lote en varias farmacias del hospital va en una fila (`mergeSameLots`).
+  type OverLotRow = { row: OverstockRow; lot: Lot };
+  const lotRows: OverLotRow[] = until
+    ? tableRows.flatMap((row) => mergeSameLots(row.item).lots.filter((l) => l.balance > 0 && expiresByDate(l.expiry, until)).map((lot) => ({ row, lot })))
+    : [];
+  const lotColumns: Column<OverLotRow>[] = [
+    { key: "description", label: "Producto", sort: (r) => r.row.item.description, render: (r) => <ProductCell code={r.row.item.medCode} description={r.row.item.description} sub={r.row.item.name} /> },
+    { key: "lot", label: "Lote", render: (r) => <span className="font-mono text-[12px]">{r.lot.lot || "—"}</span> },
+    { key: "expiry", label: "Vence", sort: (r) => r.lot.expiry?.getTime() ?? null, render: (r) => <span className="whitespace-nowrap">{dateText(r.lot.expiry)}</span> },
+    { key: "balance", label: "Saldo del lote", align: "right", sort: (r) => r.lot.balance, firstDir: "desc", render: (r) => <span className="font-mono font-bold">{formatNumber(r.lot.balance)}</span> },
+    { key: "lotValue", label: "Valor del lote", align: "right", sort: (r) => r.lot.balance * (r.row.item.price || 0), firstDir: "desc", render: (r) => <span className="font-mono font-bold text-slate-900">{money(r.lot.balance * (r.row.item.price || 0))}</span> },
+    { key: "stock", label: "Stock total", align: "right", sort: (r) => r.row.item.stock, firstDir: "desc", render: (r) => <span className="font-mono text-slate-500">{formatNumber(r.row.item.stock)}</span> },
+    { key: "excess", label: "Excedente", align: "right", sort: (r) => r.row.excess, firstDir: "desc", render: (r) => <span className="font-mono text-blue-700">{formatNumber(r.row.excess)}</span> },
+  ];
+  const toolbar = <><FilterPopover
+          title="Filtros" open={filterOpen} onOpenChange={setFilterOpen} width={460} className="w-full md:w-auto md:min-w-[220px] md:max-w-[340px]"
+          label={until ? `Vence hasta ${monthFull(until)}${bandName ? ` · ${bandName}` : ""}` : bandName || "Todos"}
+        >
+          <SheetGroupTitle first>Meses de stock</SheetGroupTitle>
+          <div className="grid grid-cols-1 gap-0.5 md:grid-cols-2">
+            {bands.map((b) => (
+              <SheetOption key={b.key} active={band === b.key} label={b.label} count={b.count} onClick={() => { setBand(b.key); setFilterOpen(false); toTable(); }} />
+            ))}
+            <SheetOption active={!band} label="Todos" onClick={() => { setBand(null); setFilterOpen(false); toTable(); }} />
+          </div>
+          <UntilPicker until={until} asOf={ctx.asOf} onApply={(m) => { setUntil(m); setFilterOpen(false); if (m) toTable(); }} />
+        </FilterPopover>{est && <button type="button" onClick={() => setEst(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}</>;
   return (
     <div className="space-y-4">
       <KpiStrip cols="md:grid-cols-2 xl:grid-cols-4">
@@ -2212,36 +2240,56 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
           <HBars labelWidth="w-36 md:w-52" rows={estRows.map((e) => ({ key: e.code, label: e.name, sub: `${e.items} productos · ${e.microred}`, value: e.value, color: "#3b82f6", text: money(e.value) }))} selected={est} onSelect={(k) => { setEst(est === k ? null : k); toTable(); }} />
         </ChartCard>
       </div>
+      {until ? (
       <ReportTable
         anchorRef={anchor}
-        title={["Productos con excedente", estName, bandName, until ? `vencen hasta ${monthFull(until)}` : ""].filter(Boolean).join(" · ")}
+        title={[`Lotes que vencen hasta ${monthFull(until)}`, estName, bandName].filter(Boolean).join(" · ")}
+        info={INFO.overstock(ctx.sobreMin)}
+        rows={lotRows}
+        columns={lotColumns}
+        excel={{ name: "Sobrestock", title: `Lotes de productos con excedente que vencen hasta ${monthFull(until)}`, subtitle: ctx.reportTitle, columns: [
+          ...xSite(ctx, (r: OverLotRow) => r.row.item), ...xProduct((r: OverLotRow) => r.row.item), { header: "Lote", width: 14, value: (r) => r.lot.lot },
+          { header: "Vence", width: 12, fmt: "date", value: (r) => r.lot.expiry ?? "" }, { header: "Saldo del lote", width: 12, fmt: "int", value: (r) => r.lot.balance },
+          { header: "Valor del lote", width: 13, fmt: "money", value: (r) => r.lot.balance * (r.row.item.price || 0) }, { header: "Precio", width: 10, fmt: "money", value: (r) => r.row.item.price || 0 },
+          { header: "Stock total del producto", width: 14, fmt: "int", value: (r) => r.row.item.stock }, { header: "CPA", width: 9, fmt: "dec1", value: (r) => r.row.item.cpa },
+          { header: "Meses de stock", width: 11, fmt: "dec1", value: (r) => xNum(r.row.item.months) }, { header: "Excedente del producto", width: 14, fmt: "int", value: (r) => r.row.excess },
+        ] }}
+        rowKey={(r) => `${r.row.item.code}|${r.row.item.medCode}|${r.lot.lot}|${r.lot.expiry?.getTime()}`}
+        itemLabel="lotes"
+        searchOf={(r) => `${r.row.item.medCode} ${r.row.item.description} ${r.row.item.name} ${r.lot.lot}`}
+        placeholder="Buscar producto, lote o establecimiento…"
+        onRowClick={(r, rows) => ctx.openProduct(r.row.item, rows.map((x) => x.row.item))}
+        toolbar={toolbar}
+        card={(r) => (
+          <>
+            <ProductCell code={r.row.item.medCode} description={r.row.item.description} sub={r.row.item.name} />
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-slate-600">
+              <span>Lote <b className="font-mono">{r.lot.lot || "—"}</b></span>
+              <span>Vence <b>{dateText(r.lot.expiry)}</b></span>
+              <span>Saldo del lote <b>{formatNumber(r.lot.balance)}</b></span>
+              <span>Stock total {formatNumber(r.row.item.stock)} · excedente {formatNumber(r.row.excess)}</span>
+            </div>
+          </>
+        )}
+      />
+      ) : (
+      <ReportTable
+        anchorRef={anchor}
+        title={["Productos con excedente", estName, bandName].filter(Boolean).join(" · ")}
         info={INFO.overstock(ctx.sobreMin)}
         rows={tableRows}
         columns={columns}
-        excel={{ name: "Sobrestock", title: until ? `Productos con excedente que vencen hasta ${monthFull(until)}` : "Productos con excedente (sobrestock inmovilizado)", subtitle: ctx.reportTitle, columns: [
+        excel={{ name: "Sobrestock", title: "Productos con excedente (sobrestock inmovilizado)", subtitle: ctx.reportTitle, columns: [
           ...xSite(ctx, (r: OverstockRow) => r.item), ...xProduct((r: OverstockRow) => r.item), { header: "Stock", width: 10, fmt: "int", value: (r) => r.item.stock },
           { header: "CPA", width: 9, fmt: "dec1", value: (r) => r.item.cpa }, { header: "Meses", width: 9, fmt: "dec1", value: (r) => xNum(r.item.months) }, { header: `Necesita (${ctx.sobreMin} meses)`, width: 13, fmt: "int", value: (r) => r.needed },
           { header: "Excedente", width: 11, fmt: "int", value: (r) => r.excess }, { header: "Precio", width: 10, fmt: "money", value: (r) => r.item.price || 0 }, { header: "Inmovilizado", width: 13, fmt: "money", value: (r) => r.value },
-          ...(until ? [{ header: "Vence primero", width: 12, fmt: "date" as const, value: (r: OverstockRow) => r.item.nearestExpiry ?? "" }] : []),
         ] }}
         rowKey={(r) => `${r.item.code}|${r.item.medCode}`}
         itemLabel="productos"
         searchOf={(r) => `${r.item.medCode} ${r.item.description} ${r.item.name}`}
         placeholder="Buscar producto o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
-        toolbar={<><FilterPopover
-          title="Filtros" open={filterOpen} onOpenChange={setFilterOpen} width={460} className="w-full md:w-auto md:min-w-[220px] md:max-w-[340px]"
-          label={until ? `Vence hasta ${monthFull(until)}${bandName ? ` · ${bandName}` : ""}` : bandName || "Todos"}
-        >
-          <SheetGroupTitle first>Meses de stock</SheetGroupTitle>
-          <div className="grid grid-cols-1 gap-0.5 md:grid-cols-2">
-            {bands.map((b) => (
-              <SheetOption key={b.key} active={band === b.key} label={b.label} count={b.count} onClick={() => { setBand(b.key); setFilterOpen(false); toTable(); }} />
-            ))}
-            <SheetOption active={!band} label="Todos" onClick={() => { setBand(null); setFilterOpen(false); toTable(); }} />
-          </div>
-          <UntilPicker until={until} asOf={ctx.asOf} onApply={(m) => { setUntil(m); setFilterOpen(false); if (m) toTable(); }} />
-        </FilterPopover>{est && <button type="button" onClick={() => setEst(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}</>}
+        toolbar={toolbar}
         card={(r) => (
           <>
             <ProductCell code={r.item.medCode} description={r.item.description} sub={r.item.name} />
@@ -2249,6 +2297,7 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
           </>
         )}
       />
+      )}
     </div>
   );
 };
