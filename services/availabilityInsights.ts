@@ -59,7 +59,14 @@ export interface LotRiskRow {
  * solo puede usarse hasta su fecha: CPA × meses hasta vencer, menos lo que ya se usó de los
  * lotes anteriores en ese tiempo.
  */
-export const lotRiskOf = (item: AvailabilityItem, today: Date): LotRiskRow[] => {
+export const lotRiskOf = (item: AvailabilityItem, today: Date): LotRiskRow[] => lotExpiryOf(item, today).filter((r) => r.atRisk > 0);
+
+/**
+ * Todos los lotes con saldo y fecha de un ítem, con la misma cuenta FEFO; los que se alcanzan a
+ * usar quedan con `atRisk` 0. Para «Vence hasta» de Vencimientos, que lista todo lo que vence
+ * hasta un mes y no solo lo que está en riesgo (pedido del usuario del 2026-12-04).
+ */
+export const lotExpiryOf = (item: AvailabilityItem, today: Date): LotRiskRow[] => {
   const lots = item.lots.filter((l) => l.expiry && l.balance > 0).slice().sort((a, b) => a.expiry!.getTime() - b.expiry!.getTime());
   const out: LotRiskRow[] = [];
   let consumed = 0;
@@ -68,10 +75,8 @@ export const lotRiskOf = (item: AvailabilityItem, today: Date): LotRiskRow[] => 
     const capacity = Math.max(0, item.cpa * Math.max(0, m) - consumed);
     const usable = Math.min(lot.balance, capacity);
     consumed += usable;
-    const atRisk = Math.round(lot.balance - usable);
-    if (atRisk > 0) {
-      out.push({ item, lot, monthsToExpiry: Math.max(0, m), usable: Math.round(usable), atRisk, value: atRisk * (item.price || 0), bucket: expiryBucketOf(m) });
-    }
+    const atRisk = Math.max(0, Math.round(lot.balance - usable));
+    out.push({ item, lot, monthsToExpiry: Math.max(0, m), usable: Math.round(usable), atRisk, value: atRisk * (item.price || 0), bucket: expiryBucketOf(m) });
   }
   return out;
 };

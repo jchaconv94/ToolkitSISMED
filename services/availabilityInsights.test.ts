@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { StockStatus } from "../types";
 import type { AvailabilityItem } from "./availabilityReport";
 import {
-  abcXyzReport, asSupplier, expiresBy, expiryMonthOptions, hasOutflows, isStill, lotRiskReport, overstockAtRisk, consumptionReport, isSeparateSite, planUsage, redistributionPlan, siteGapReport, lotRiskOf, pharmacyKind, overstockReport, peakOf, productGapReport, variationOf, warehouseReport, xyzOf,
+  abcXyzReport, asSupplier, expiresBy, expiryMonthOptions, lotExpiryOf, hasOutflows, isStill, lotRiskReport, overstockAtRisk, consumptionReport, isSeparateSite, planUsage, redistributionPlan, siteGapReport, lotRiskOf, pharmacyKind, overstockReport, peakOf, productGapReport, variationOf, warehouseReport, xyzOf,
 } from "./availabilityInsights";
 
 const today = new Date(2026, 9, 7);
@@ -37,6 +37,14 @@ describe("riesgo de vencimiento por lote (FEFO)", () => {
     ] });
     const rows = lotRiskOf(it, today);
     expect(rows.map((r) => [r.lot.lot, r.atRisk])).toEqual([["B", 20]]);
+  });
+
+  it("todos los lotes (para «Vence hasta»): los que se usan a tiempo quedan con 0 en riesgo", () => {
+    const it = item({ cpa: 10, lots: [
+      { lot: "A", expiry: inMonths(3), balance: 30 },
+      { lot: "B", expiry: inMonths(4), balance: 30 },
+    ] });
+    expect(lotExpiryOf(it, today).map((r) => [r.lot.lot, r.usable, r.atRisk])).toEqual([["A", 30, 0], ["B", 10, 20]]);
   });
 
   it("sin consumo todo el saldo está en riesgo", () => {
