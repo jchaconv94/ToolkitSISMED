@@ -83,24 +83,6 @@ export const lotExpiryOf = (item: AvailabilityItem, today: Date): LotRiskRow[] =
 
 const monthKeyOf = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
 
-/**
- * Meses para el filtro «Vence hasta» de Vencimientos (pedido del usuario del 2026-12-04: descargar
- * lo que vence hasta un mes): del mes del corte al del último lote que vence, `YYYYMM`, como
- * mucho 5 años (un lote con fecha 2099 no debe llenar la lista).
- */
-export const expiryMonthOptions = (rows: Array<Pick<LotRiskRow, "lot">>, asOf: Date): string[] => {
-  const keys = rows.flatMap((r) => (r.lot.expiry ? [monthKeyOf(r.lot.expiry)] : []));
-  if (!keys.length) return [];
-  const last = keys.reduce((a, b) => (b > a ? b : a));
-  const out: string[] = [];
-  let y = asOf.getFullYear(), m = asOf.getMonth() + 1;
-  do {
-    out.push(`${y}${String(m).padStart(2, "0")}`);
-    if (++m > 12) { m = 1; y++; }
-  } while (`${y}${String(m).padStart(2, "0")}` <= last && out.length < 60);
-  return out;
-};
-
 /** ¿El lote vence hasta el último día de ese mes (`YYYYMM`)? Los ya vencidos también. */
 export const expiresBy = (row: Pick<LotRiskRow, "lot">, month: string): boolean => !!row.lot.expiry && monthKeyOf(row.lot.expiry) <= month;
 
