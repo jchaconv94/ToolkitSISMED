@@ -4,7 +4,7 @@ import { buildDbf } from "./dbfTestUtils";
 import { readWarehouseStock } from "./guidesReview";
 import { StockStatus } from "../types";
 import type { AvailabilityItem } from "./availabilityReport";
-import { attendedSince, attentionPlan, dayAfterCut, needsAttention, share, siteReport } from "./essentialAttention";
+import { attendedSince, attentionNeed, attentionPlan, basisLabel, dayAfterCut, needsAttention, share, siteReport } from "./essentialAttention";
 
 const item = (over: Partial<AvailabilityItem>): AvailabilityItem => ({
   red: "BELLAVISTA", microred: "BELLAVISTA", code: "06502", ipressCode: "06502", name: "Hospital II-E Bellavista", category: "II-E",
@@ -13,16 +13,37 @@ const item = (over: Partial<AvailabilityItem>): AvailabilityItem => ({
   nearestExpiry: null, lots: [], monthsToExpiry: null, expiryRisk: false,
   ...over,
 });
+/** 12 meses con el mismo consumo. */
+const steady = (v: number) => Array.from({ length: 12 }, () => v);
 
 describe("Atención de esenciales: qué sale (como la hoja LISTA MED ESENCIALES y su macro)", () => {
-  it("Atender = CPA × 6 − stock, solo desabastecido, substock o normostock con 3 meses o menos", () => {
+  it("consumo regular: para 6 meses, solo desabastecido, substock o normostock con 3 meses o menos", () => {
     // Caso del libro: CLINDAMICINA, stock 326, CPA 235,58 → 1087,5 (se redondea hacia arriba).
-    expect(needsAttention(item({ stock: 326, cpa: 235.5833, months: 1.4, status: StockStatus.SUBSTOCK }))).toBe(1088);
-    expect(needsAttention(item({ stock: 0, cpa: 3, status: StockStatus.DESABASTECIDO }))).toBe(18);
-    expect(needsAttention(item({ stock: 233, cpa: 80.08, months: 2.9, status: StockStatus.NORMOSTOCK }))).toBe(248);
-    expect(needsAttention(item({ stock: 233, cpa: 50, months: 4.7, status: StockStatus.NORMOSTOCK }))).toBe(0);
-    expect(needsAttention(item({ stock: 420, cpa: 43.9, months: 9.6, status: StockStatus.SOBRESTOCK }))).toBe(0);
-    expect(needsAttention(item({ stock: 10, cpa: 0, status: StockStatus.SIN_ROTACION }))).toBe(0);
+    expect(needsAttention(item({ consumption: steady(235.5833), stock: 326, cpa: 235.5833, months: 1.4, status: StockStatus.SUBSTOCK }))).toBe(1088);
+    expect(needsAttention(item({ consumption: steady(3), stock: 0, cpa: 3, status: StockStatus.DESABASTECIDO }))).toBe(18);
+    expect(needsAttention(item({ consumption: steady(50), stock: 233, cpa: 50, months: 4.7, status: StockStatus.NORMOSTOCK }))).toBe(0);
+    expect(needsAttention(item({ consumption: steady(43.9), stock: 420, cpa: 43.9, months: 9.6, status: StockStatus.SOBRESTOCK }))).toBe(0);
+    expect(needsAttention(item({ consumption: steady(0), stock: 10, cpa: 0, status: StockStatus.SIN_ROTACION }))).toBe(0);
+  });
+
+  it("como el Análisis de requerimiento: sin los picos, y el consumo esporádico solo para 3 meses", () => {
+    // 11 meses de 10 y un pico de 100 (más de 1,5 veces la mediana): CPA 10, no 17,5.
+    const spiky = attentionNeed(item({ consumption: [...steady(10).slice(0, 11), 100], stock: 0, cpa: 17.5, status: StockStatus.DESABASTECIDO }));
+    expect([spiky.need, spiky.cover, spiky.spikes, spiky.basis]).toEqual([60, 6, 1, "regular"]);
+    // Consumió en 3 de 12 meses: para 3 meses, no para 6.
+    const sporadic = attentionNeed(item({ consumption: [0, 0, 0, 20, 0, 0, 10, 0, 0, 0, 30, 0], stock: 5, cpa: 20, months: 0.25, status: StockStatus.SUBSTOCK }));
+    expect([sporadic.need, sporadic.cover, sporadic.basis]).toEqual([55, 3, "sporadic"]);
+    expect(basisLabel(sporadic)).toBe("Consumo esporádico (3 de 12 meses): para 3 meses");
+    // Nunca menos de 2 unidades: consumió 1 una vez hace poco.
+    expect(needsAttention(item({ consumption: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], stock: 0, cpa: 1, status: StockStatus.DESABASTECIDO }))).toBe(3);
+    expect(needsAttention(item({ consumption: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.3], stock: 0, cpa: 0.3, status: StockStatus.DESABASTECIDO }))).toBe(2);
+  });
+
+  it("si solo consumió en el mes más antiguo, pasará a sin rotación: no se sugiere nada", () => {
+    const leaving = attentionNeed(item({ consumption: [12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], stock: 0, cpa: 12, status: StockStatus.DESABASTECIDO }));
+    expect([leaving.need, leaving.basis]).toEqual([0, "leaving"]);
+    // Con consumo también en otro mes, sí entra.
+    expect(needsAttention(item({ consumption: [12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0], stock: 0, cpa: 8, status: StockStatus.DESABASTECIDO }))).toBe(24);
   });
 
   it("lo enviado desde el día siguiente al corte, por establecimiento y con todos los lotes y guías", () => {
@@ -39,8 +60,8 @@ describe("Atención de esenciales: qué sale (como la hoja LISTA MED ESENCIALES 
   });
 
   it("si el almacén ya le envió el producto (aunque sea menos), no sale; vale el código de su grupo de fusionados", () => {
-    const a = item({ medCode: "00200", fusedFrom: ["00200", "00199"], status: StockStatus.DESABASTECIDO, cpa: 10 });
-    const b = item({ code: "06515", ipressCode: "06515", medCode: "00200", fusedFrom: ["00200", "00199"], status: StockStatus.DESABASTECIDO, cpa: 10 });
+    const a = item({ medCode: "00200", fusedFrom: ["00200", "00199"], consumption: steady(10), status: StockStatus.DESABASTECIDO, cpa: 10 });
+    const b = item({ code: "06515", ipressCode: "06515", medCode: "00200", fusedFrom: ["00200", "00199"], consumption: steady(10), status: StockStatus.DESABASTECIDO, cpa: 10 });
     const attended = attendedSince([{ date: "2026-12-02", destination: "06502", product: "00199", quantity: 5, guide: "9" }], "2026-12-01");
     const plan = attentionPlan([a, b], attended, new Map([["00200", 100], ["00199", 20]]));
     expect(plan.rows.map((r) => r.item.ipressCode)).toEqual(["06515"]);
@@ -63,10 +84,10 @@ describe("Atención de esenciales: el stock del almacén alcanza para todos", ()
   });
 
   it("el reporte de un establecimiento: todos sus esenciales, lo ya atendido y lo sugerido", () => {
-    const a = item({ medCode: "00200", description: "ACIDO FOLICO", status: StockStatus.DESABASTECIDO, cpa: 10 });
-    const b = item({ medCode: "00143", description: "ACICLOVIR", status: StockStatus.SUBSTOCK, stock: 5, cpa: 10, months: 0.5 });
-    const c = item({ medCode: "05335", description: "PARACETAMOL", status: StockStatus.SOBRESTOCK, stock: 500, cpa: 10, months: 50 });
-    const other = item({ code: "06515", ipressCode: "06515", medCode: "00200", status: StockStatus.DESABASTECIDO, cpa: 10 });
+    const a = item({ medCode: "00200", description: "ACIDO FOLICO", consumption: steady(10), status: StockStatus.DESABASTECIDO, cpa: 10 });
+    const b = item({ medCode: "00143", description: "ACICLOVIR", consumption: steady(10), status: StockStatus.SUBSTOCK, stock: 5, cpa: 10, months: 0.5 });
+    const c = item({ medCode: "05335", description: "PARACETAMOL", consumption: steady(10), status: StockStatus.SOBRESTOCK, stock: 500, cpa: 10, months: 50 });
+    const other = item({ code: "06515", ipressCode: "06515", medCode: "00200", consumption: steady(10), status: StockStatus.DESABASTECIDO, cpa: 10 });
     const attended = attendedSince([{ date: "2026-12-02", destination: "06502F01", product: "00143", quantity: 20, guide: "0001900" }], "2026-12-01");
     const stock = new Map([["00200", 80], ["00143", 100]]);
     const plan = attentionPlan([a, b, c, other], attended, stock);

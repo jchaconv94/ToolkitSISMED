@@ -1,6 +1,7 @@
 import { StockStatus } from "../types";
 import type { AvailabilityItem } from "./availabilityReport";
 import { ipressCodeOf } from "./availabilityReport";
+import { calculateAdjustedCPM } from "./auraService";
 
 /**
  * Atención de medicamentos esenciales (2026-12-04, pedido del usuario; reemplaza su libro
@@ -8,24 +9,34 @@ import { ipressCodeOf } from "./availabilityReport";
  * le faltan y el almacén todavía no le atendió, con lo que conviene enviarle y lo que alcanza el
  * stock del almacén. Reglas tomadas de su hoja «LISTA MED ESENCIALES» y de su macro «filtrar»:
  *
- * - Atender = CPA × 6 − stock (si da negativo, nada).
  * - Solo sale lo desabastecido, en substock o en normostock, con 3 meses de provisión o menos.
+ * - Lo que necesita sale con los criterios del Análisis de requerimiento (`calculateAdjustedCPM`,
+ *   pedido del usuario del 2026-12-04: «no se evalúa así… tienes que tener puntos para
+ *   abastecer»): con consumo en más de 5 de los 12 meses, para 6 meses y sin los picos (más de
+ *   1,5 veces la mediana); con 5 meses o menos (consumo esporádico), solo para 3 meses; nunca
+ *   menos de 2 unidades.
+ * - Si solo consumió en el mes más antiguo del periodo, el mes siguiente pasa a sin rotación y
+ *   sale de la disponibilidad: no se le sugiere nada.
  * - Si el almacén ya le envió el producto desde el corte, no sale: el digitador ya decidió
  *   cuánto atender con el stock que había (decisión del usuario del 2026-12-04, aunque haya
  *   enviado menos de 6 meses).
  * - El stock del almacén tiene que alcanzar para todos: si no alcanza, primero los
- *   desabastecidos y luego el resto, cada grupo en proporción a lo que le falta. Lo propuesto se
- *   puede cambiar a mano.
+ *   desabastecidos y luego el resto, cada grupo en proporción a lo que le falta. Es solo una
+ *   sugerencia: la cantidad la decide el digitador.
  */
 
 export interface AttentionOptions {
-  /** Meses de consumo que se quieren cubrir (6 en el libro). */
+  /** Meses que se cubren de un producto con consumo regular (6 en el libro). */
   coverMonths: number;
+  /** Meses que se cubren de un producto de consumo esporádico (3, como el Análisis de requerimiento). */
+  sporadicMonths: number;
   /** Solo con esta provisión o menos (3 en la macro). */
   maxMonths: number;
+  /** Nunca se sugiere dejarle menos de estas unidades (2, como el Análisis de requerimiento). */
+  minStock: number;
 }
 
-export const DEFAULT_ATTENTION: AttentionOptions = { coverMonths: 6, maxMonths: 3 };
+export const DEFAULT_ATTENTION: AttentionOptions = { coverMonths: 6, sporadicMonths: 3, maxMonths: 3, minStock: 2 };
 
 const ATTENDED_STATUS = new Set<StockStatus>([StockStatus.DESABASTECIDO, StockStatus.SUBSTOCK, StockStatus.NORMOSTOCK]);
 
@@ -97,12 +108,64 @@ export const attendedOf = (attended: ReturnType<typeof attendedSince>, item: Ava
   return { quantity, guides: [...guides] };
 };
 
-/** ¿Este producto de este establecimiento entra en la atención, antes de mirar lo ya enviado? */
-export const needsAttention = (item: AvailabilityItem, opts: AttentionOptions = DEFAULT_ATTENTION): number => {
-  if (!ATTENDED_STATUS.has(item.status)) return 0;
+/**
+ * Con qué criterio se calcula lo que necesita: `regular` (más de 5 meses con consumo, para 6
+ * meses sin picos), `sporadic` (5 meses o menos, para 3 meses), `leaving` (solo consumió en el
+ * mes más antiguo: pasará a sin rotación) o `none` (no entra: sobrestock, sin rotación o con más
+ * de 3 meses de provisión).
+ */
+export type AttentionBasis = "regular" | "sporadic" | "leaving" | "none";
+
+export interface AttentionNeed {
+  /** Lo que le falta, en unidades enteras (0 si no se le sugiere nada). */
+  need: number;
+  basis: AttentionBasis;
+  /** Meses que se cubren (6 o 3; 0 si no entra). */
+  cover: number;
+  /** El CPA con que se calcula: sin los picos si el consumo es regular. */
+  cpa: number;
+  /** Meses con consumo de los 12. */
+  activeMonths: number;
+  /** Picos que no se tomaron en cuenta. */
+  spikes: number;
+}
+
+/** Lo que necesita un producto de un establecimiento, antes de mirar lo ya enviado. */
+export const attentionNeed = (item: AvailabilityItem, opts: AttentionOptions = DEFAULT_ATTENTION): AttentionNeed => {
+  const consumption = item.consumption ?? [];
+  const activeMonths = consumption.filter((v) => v > 0).length;
+  const none: AttentionNeed = { need: 0, basis: "none", cover: 0, cpa: item.cpa, activeMonths, spikes: 0 };
+  if (!ATTENDED_STATUS.has(item.status)) return none;
   const months = item.status === StockStatus.DESABASTECIDO ? 0 : item.months;
-  if (!(months <= opts.maxMonths)) return 0;
-  return Math.max(0, Math.ceil(item.cpa * opts.coverMonths - item.stock));
+  if (!(months <= opts.maxMonths)) return none;
+  // Solo consumió en el primer mes del periodo: al mes siguiente ya no tiene consumo, pasa a
+  // sin rotación y deja de contar en la disponibilidad (caso que señaló el usuario).
+  if (consumption.length > 1 && activeMonths > 0 && consumption.every((v, i) => i === 0 || !(v > 0))) {
+    return { ...none, basis: "leaving" };
+  }
+  if (!activeMonths) return none;
+  const cpm = calculateAdjustedCPM(consumption);
+  const cover = cpm.isSporadic ? opts.sporadicMonths : opts.coverMonths;
+  const target = Math.max(cpm.adjusted * cover, opts.minStock);
+  return {
+    need: Math.max(0, Math.ceil(target - item.stock - 1e-9)),
+    basis: cpm.isSporadic ? "sporadic" : "regular",
+    cover,
+    cpa: cpm.adjusted,
+    activeMonths,
+    spikes: cpm.spikes,
+  };
+};
+
+/** Lo que necesita (0 si no entra en la atención), antes de mirar lo ya enviado. */
+export const needsAttention = (item: AvailabilityItem, opts: AttentionOptions = DEFAULT_ATTENTION): number => attentionNeed(item, opts).need;
+
+/** En palabras, por qué se sugiere esa cantidad (o por qué nada). */
+export const basisLabel = (n: AttentionNeed): string => {
+  if (n.basis === "leaving") return "Solo consumió en el primer mes: pasará a sin rotación";
+  if (n.basis === "sporadic") return `Consumo esporádico (${n.activeMonths} de 12 meses): para ${n.cover} meses`;
+  if (n.basis === "regular") return `Consumo regular (${n.activeMonths} de 12 meses): para ${n.cover} meses${n.spikes ? `, sin ${n.spikes} ${n.spikes === 1 ? "pico" : "picos"}` : ""}`;
+  return "";
 };
 
 /**
@@ -188,8 +251,9 @@ export interface SiteRow {
   /** Lo que el almacén le envió desde el corte (con su grupo de fusionados) y en qué guías. */
   attended: number;
   guides: string[];
-  /** Lo que le falta para 6 meses (0 si no entra en la atención). */
+  /** Lo que le falta (0 si no entra en la atención) y con qué criterio. */
   need: number;
+  basis: AttentionNeed;
   warehouseStock: number;
   /** La sugerencia del reparto; la cantidad la decide el digitador. */
   suggested: number;
@@ -214,7 +278,8 @@ export const siteReport = (
     .filter((it) => it.ipressCode === site)
     .map((item) => {
       const sent = attendedOf(attended, item);
-      const need = needsAttention(item, opts);
+      const basis = attentionNeed(item, opts);
+      const need = basis.need;
       const state: SiteState = sent.quantity > 0 ? "attended" : need > 0 ? "pending" : "ok";
       return {
         item,
@@ -222,6 +287,7 @@ export const siteReport = (
         attended: sent.quantity,
         guides: sent.guides,
         need,
+        basis,
         warehouseStock: codesOf(item).reduce((a, c) => a + (warehouseStock.get(c) ?? 0), 0),
         suggested: state === "pending" ? suggested.get(item.medCode) ?? 0 : 0,
       };

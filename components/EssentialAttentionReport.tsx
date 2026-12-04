@@ -3,7 +3,7 @@ import { CheckCircle2, ChevronLeft, ChevronRight, FileDown, FolderOpen, Loader2,
 import type { AvailabilityItem } from "../services/availabilityReport";
 import { monthFull, monthLabel, STATUS_LABEL } from "../services/availabilityExport";
 import { formatNumber } from "../services/numberFormat";
-import { attendedSince, attentionPlan, dayAfterCut, siteReport, SITE_STATE_LABEL, type SiteRow, type SiteState } from "../services/essentialAttention";
+import { attendedSince, attentionPlan, basisLabel, dayAfterCut, siteReport, SITE_STATE_LABEL, type SiteRow, type SiteState } from "../services/essentialAttention";
 import { buildAttentionPdf, type AttentionPdfSection } from "../services/essentialAttentionPdf";
 import { loadSource } from "../services/guidesReviewClient";
 import type { WarehouseSource } from "../services/guidesReviewLoad";
@@ -158,7 +158,7 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
     if (!plan || !attended || !stock) return null;
     const s = sites.find((x) => x.code === code);
     const pending = siteReport(items, code, attended, stock, plan).filter((r) => r.state === "pending");
-    return s && pending.length ? { code: s.code, name: s.name, microred: s.microred, rows: pending.map((r) => ({ row: r, quantity: r.suggested })) } : null;
+    return s && pending.length ? { code: s.code, name: s.name, microred: s.microred, rows: pending.map((r) => ({ row: r, quantity: r.suggested, cover: r.basis.cover })) } : null;
   };
   const print = async (codes: string[]) => {
     const sections = codes.map(sectionOf).filter((x): x is AttentionPdfSection => !!x);
@@ -190,7 +190,14 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
     { key: "months", label: "Meses", align: "right", tight: true, sort: (r) => (Number.isFinite(r.item.months) ? r.item.months : 1e9), render: (r) => <span className="font-mono">{dec(r.item.months)}</span> },
     { key: "status", label: "Situación", sort: (r) => r.item.status, render: (r) => <StatusPill status={r.item.status} /> },
     { key: "attended", label: "Atendido", align: "right", tight: true, sort: (r) => r.attended, firstDir: "desc", render: (r) => (r.attended ? <span className="block leading-tight"><b className="font-mono text-emerald-700">{formatNumber(r.attended)}</b><span className="block whitespace-nowrap text-[11px] text-slate-400">{r.guides.length === 1 ? `guía ${r.guides[0]}` : `${r.guides.length} guías`}</span></span> : <span className="text-slate-300">—</span>) },
-    { key: "need", label: "Necesita 6 meses", align: "right", tight: true, sort: (r) => r.need, firstDir: "desc", render: (r) => (r.need ? <span className="font-mono">{formatNumber(r.need)}</span> : <span className="text-slate-300">—</span>) },
+    // Lo que necesita, con los criterios del Análisis de requerimiento: para 6 meses si consume
+    // seguido, para 3 si es esporádico, y nada si va a pasar a sin rotación.
+    { key: "need", label: "Necesita", align: "right", tight: true, sort: (r) => r.need, firstDir: "desc", render: (r) => {
+      const why = basisLabel(r.basis);
+      if (r.need) return <span className="block leading-tight" title={why}><span className="font-mono">{formatNumber(r.need)}</span><span className="block whitespace-nowrap text-[11px] text-slate-400">{r.basis.cover} meses</span></span>;
+      if (r.basis.basis === "leaving") return <span className="block whitespace-nowrap text-[11px] font-semibold leading-tight text-slate-500" title={why}>pasará a<br />sin rotación</span>;
+      return <span className="text-slate-300">—</span>;
+    } },
     { key: "warehouse", label: "Stock almacén", align: "right", tight: true, sort: (r) => r.warehouseStock, firstDir: "desc", render: (r) => <span className="font-mono text-slate-600">{formatNumber(r.warehouseStock)}</span> },
     { key: "suggested", label: "Sugerido", align: "right", tight: true, sort: (r) => r.suggested, firstDir: "desc", render: (r) => (r.state === "pending" ? <span className="font-mono font-bold text-teal-800">{formatNumber(r.suggested)}</span> : <span className="text-slate-300" title={SITE_STATE_LABEL[r.state]}>—</span>) },
   ];
@@ -306,7 +313,9 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
               { header: "Situación", width: 14, value: (r: SiteRow) => STATUS_LABEL[r.item.status] ?? r.item.status },
               { header: "Atendido", width: 10, fmt: "int", value: (r: SiteRow) => r.attended || "" },
               { header: "Guías", width: 16, value: (r: SiteRow) => r.guides.join(", ") },
-              { header: "Necesita (6 meses)", width: 13, fmt: "int", value: (r: SiteRow) => r.need || "" },
+              { header: "Necesita", width: 11, fmt: "int", value: (r: SiteRow) => r.need || "" },
+              { header: "Meses a cubrir", width: 10, fmt: "int", value: (r: SiteRow) => r.basis.cover || "" },
+              { header: "Criterio", width: 44, align: "left", value: (r: SiteRow) => basisLabel(r.basis) },
               { header: "Stock almacén", width: 12, fmt: "int", value: (r: SiteRow) => r.warehouseStock },
               { header: "Sugerido", width: 11, fmt: "int", value: (r: SiteRow) => (r.state === "pending" ? r.suggested : "") },
               { header: "Estado", width: 13, value: (r: SiteRow) => SITE_STATE_LABEL[r.state] },
@@ -322,6 +331,7 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
                 </div>
                 <p className="mt-1.5 text-[12px] text-slate-600">Stock {formatNumber(r.item.stock)} · CPA {dec(r.item.cpa)} · {dec(r.item.months)} meses{r.attended ? ` · atendido ${formatNumber(r.attended)}` : ""}</p>
                 {r.state === "pending" && <p className="text-[12px] font-bold text-teal-800">Sugerido {formatNumber(r.suggested)} · necesita {formatNumber(r.need)} · almacén {formatNumber(r.warehouseStock)}</p>}
+                {basisLabel(r.basis) && <p className="text-[11px] text-slate-500">{basisLabel(r.basis)}</p>}
               </>
             )}
           />
