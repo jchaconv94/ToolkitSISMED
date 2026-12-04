@@ -2583,9 +2583,31 @@ export const WarehouseReport: React.FC<{ ctx: ReportContext; onProduct: (g: Prod
     if (g) onProduct(g, list.map((c) => gaps.get(c)).filter((x): x is ProductGap => !!x));
   };
   const data = useMemo(() => warehouseReport(ctx.warehouse, ctx.report.items, ctx.subMax), [ctx.warehouse, ctx.report.items, ctx.subMax]);
-  const [filter, setFilter] = useState<"NEED" | "ALL" | "NODEMAND" | "EXPIRY">("NEED");
+  type WFilter = "NEED" | "ALL" | "NODEMAND" | "EXPIRY";
+  const [filter, setFilterState] = useState<WFilter>("NEED");
+  // Un solo botón de filtros con lo de siempre y «Vence hasta», como en Vencimientos (pedido del
+  // usuario del 2026-12-04). Elegir un mes pasa a «Todos» (salvo «Sin consumo en la red»), para
+  // ver todo lo que vence hasta ahí; «Vence en 6 meses» es otro plazo y quita el mes.
+  const [until, setUntilState] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const setFilter = (f: WFilter) => { setFilterState(f); if (f === "EXPIRY") setUntilState(null); };
+  const applyUntil = (m: string | null) => {
+    setUntilState(m);
+    if (m && filter !== "NODEMAND") setFilterState("ALL");
+    setFilterOpen(false);
+    if (m) toTable();
+  };
   const soon = (r: WarehouseRow) => !!r.nearestExpiry && r.nearestExpiry.getTime() - ctx.asOf.getTime() < 183 * 86400000;
-  const rows = data.rows.filter((r) => filter === "ALL" || (filter === "NEED" ? r.inNeed > 0 : filter === "EXPIRY" ? soon(r) : r.networkMonths === Infinity));
+  const inFilter = (r: WarehouseRow, f: WFilter) => f === "ALL" || (f === "NEED" ? r.inNeed > 0 : f === "EXPIRY" ? soon(r) : r.networkMonths === Infinity);
+  const inUntil = (r: WarehouseRow) => !until || expiresByDate(r.nearestExpiry, until);
+  const rows = data.rows.filter((r) => inFilter(r, filter) && inUntil(r));
+  const filterOptions: Array<{ value: WFilter; label: string }> = [
+    { value: "NEED", label: "Lo necesitan" },
+    { value: "EXPIRY", label: "Vence en 6 meses" },
+    { value: "NODEMAND", label: "Sin consumo en la red" },
+    { value: "ALL", label: "Todos" },
+  ];
+  const filterLabel = filterOptions.find((o) => o.value === filter)?.label ?? "";
   if (!ctx.warehouse.length) {
     return <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><EmptyState title="Sin almacén en el archivo" description="El TFORMDET no trae registros de almacén (códigos como 030S05)." /></div>;
   }
@@ -2617,11 +2639,11 @@ export const WarehouseReport: React.FC<{ ctx: ReportContext; onProduct: (g: Prod
       </ChartCard>
       <ReportTable
         anchorRef={anchor}
-        title="Stock del almacén"
+        title={until ? `Stock del almacén que vence hasta ${monthFull(until)}` : "Stock del almacén"}
         info={INFO.warehouse(ctx.subMax)}
         rows={rows}
         columns={columns}
-        excel={{ name: "Almacén", title: "Stock del almacén y cuánto cubre", subtitle: ctx.reportTitle, columns: [
+        excel={{ name: "Almacén", title: until ? `Stock del almacén que vence hasta ${monthFull(until)}` : "Stock del almacén y cuánto cubre", subtitle: ctx.reportTitle, columns: [
           { header: "Almacén", width: 12, value: (r) => r.item.code }, ...xProduct((r: WarehouseRow) => r.item), { header: "Stock", width: 10, fmt: "int", value: (r) => r.item.stock },
           { header: "Valor", width: 12, fmt: "money", value: (r) => r.value }, { header: "Vence primero", width: 13, fmt: "date", value: (r) => r.nearestExpiry ?? "" }, { header: "Lo necesitan", width: 12, fmt: "int", value: (r) => r.inNeed },
           { header: "Desabastecidos", width: 13, fmt: "int", value: (r) => r.desabastecido }, { header: "Necesitan (unid.)", width: 13, fmt: "int", value: (r) => r.needUnits }, { header: "Cobertura", width: 11, fmt: "pct", value: (r) => (r.inNeed ? r.coverage / 100 : "") },
@@ -2632,6 +2654,18 @@ export const WarehouseReport: React.FC<{ ctx: ReportContext; onProduct: (g: Prod
         searchOf={(r) => `${r.item.medCode} ${r.item.description}`}
         placeholder="Buscar producto o código…"
         onRowClick={(r, list) => openProduct(r.item.medCode, list.map((x) => x.item.medCode))}
+        toolbar={<FilterPopover
+          title="Filtros" open={filterOpen} onOpenChange={setFilterOpen} width={460} className="w-full md:w-auto md:min-w-[220px] md:max-w-[340px]"
+          label={until ? `Vence hasta ${monthFull(until)}${filter !== "ALL" ? ` · ${filterLabel}` : ""}` : filterLabel}
+        >
+          <SheetGroupTitle first>Mostrar</SheetGroupTitle>
+          <div className="grid grid-cols-1 gap-0.5 md:grid-cols-2">
+            {filterOptions.map((o) => (
+              <SheetOption key={o.value} active={filter === o.value} label={o.label} count={data.rows.filter((r) => inFilter(r, o.value) && (o.value === "EXPIRY" || inUntil(r))).length} onClick={() => { setFilter(o.value); setFilterOpen(false); toTable(); }} />
+            ))}
+          </div>
+          <UntilPicker until={until} asOf={ctx.asOf} onApply={applyUntil} />
+        </FilterPopover>}
         card={(r) => (
           <>
             <ProductCell code={r.item.medCode} description={r.item.description} />
