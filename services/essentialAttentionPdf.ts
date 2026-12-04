@@ -4,6 +4,21 @@ import { ensurePdfUnicodeFont } from "./pdfUnicodeFont";
 import { formatNumber } from "./numberFormat";
 import { STATUS_LABEL } from "./availabilityExport";
 import type { AttentionRow } from "./essentialAttention";
+import { StockStatus } from "../types";
+
+type Rgb = [number, number, number];
+/** Los colores de la situación en el sistema (`STATUS_CHIP` de Disponibilidad), un tono más fuerte para el papel. */
+const STATUS_FILL: Record<StockStatus, { fill: Rgb; text: Rgb }> = {
+  [StockStatus.DESABASTECIDO]: { fill: [254, 226, 226], text: [185, 28, 28] },
+  [StockStatus.SUBSTOCK]: { fill: [254, 243, 199], text: [180, 83, 9] },
+  [StockStatus.NORMOSTOCK]: { fill: [209, 250, 229], text: [4, 120, 87] },
+  [StockStatus.SOBRESTOCK]: { fill: [219, 234, 254], text: [29, 78, 216] },
+  [StockStatus.SIN_ROTACION]: { fill: [226, 232, 240], text: [71, 85, 105] },
+};
+/** Un mes con consumo (pedido del usuario: que se distingan de un vistazo los meses que consumió). */
+const CONSUMED_FILL: Rgb = [204, 251, 241];
+/** La columna Stock entera, para que no se confunda con los consumos. */
+const STOCK_FILL: Rgb = [226, 232, 240];
 
 /**
  * Hoja de atención de medicamentos esenciales de un establecimiento (2026-12-04), lo que antes
@@ -95,14 +110,27 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
         0: { halign: "center", cellWidth: 6 },
         1: { halign: "center", cellWidth: 11 },
         2: { cellWidth: "auto" },
-        ...Object.fromEntries(input.months.map((_, k) => [3 + k, { halign: "right", cellWidth: 9.6 }])),
-        [3 + m]: { halign: "right", cellWidth: 10 },
-        [4 + m]: { halign: "right", cellWidth: 10 },
-        [5 + m]: { halign: "right", cellWidth: 10 },
-        [6 + m]: { halign: "center", cellWidth: 17 },
-        [7 + m]: { halign: "right", cellWidth: 13 },
-        [8 + m]: { halign: "right", cellWidth: 13 },
-        [9 + m]: { halign: "right", cellWidth: 12, fontStyle: "bold" },
+        // Cifras centradas y la situación a la izquierda (pedido del usuario del 2026-12-04).
+        ...Object.fromEntries(input.months.map((_, k) => [3 + k, { halign: "center", cellWidth: 9.6 }])),
+        [3 + m]: { halign: "center", cellWidth: 10, fillColor: STOCK_FILL, fontStyle: "bold" },
+        [4 + m]: { halign: "center", cellWidth: 10 },
+        [5 + m]: { halign: "center", cellWidth: 10 },
+        [6 + m]: { halign: "left", cellWidth: 17, fontStyle: "bold" },
+        [7 + m]: { halign: "center", cellWidth: 13 },
+        [8 + m]: { halign: "center", cellWidth: 13 },
+        [9 + m]: { halign: "center", cellWidth: 12, fontStyle: "bold" },
+      },
+      // Pintados: cada mes con consumo y cada situación con su color.
+      didParseCell: (data: { section: string; column: { index: number }; row: { index: number }; cell: { styles: { fillColor?: Rgb; textColor?: Rgb } } }) => {
+        if (data.section !== "body") return;
+        const entry = section.rows[data.row.index];
+        if (!entry) return;
+        const col = data.column.index;
+        if (col >= 3 && col < 3 + m && (entry.row.item.consumption[col - 3] ?? 0) > 0) data.cell.styles.fillColor = CONSUMED_FILL;
+        if (col === 6 + m) {
+          const c = STATUS_FILL[entry.row.item.status];
+          if (c) { data.cell.styles.fillColor = c.fill; data.cell.styles.textColor = c.text; }
+        }
       },
     });
     const lastPage = doc.getNumberOfPages();
