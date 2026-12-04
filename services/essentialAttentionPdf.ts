@@ -31,7 +31,7 @@ export interface AttentionPdfSection {
   name: string;
   microred: string;
   /** Lo que falta atender, con la cantidad sugerida (la decide el digitador). */
-  rows: Array<{ row: Pick<AttentionRow, "item" | "need" | "warehouseStock">; quantity: number }>;
+  rows: Array<{ row: Pick<AttentionRow, "item" | "need" | "warehouseStock">; quantity: number; /** Meses que cubre lo que necesita (6, o 3 si el consumo es esporádico). */ cover?: number }>;
 }
 
 export interface AttentionPdfInput {
@@ -91,8 +91,8 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
     runAutoTable(doc, {
       startY: 29 + lines.length * 4.3 + 2,
       margin: { left: 10, right: 10, bottom: 14 },
-      head: [["N°", "Código", "Producto", ...input.months, "Stock", "CPA", "Meses", "Situación", "Necesita 6 meses", "Stock almacén", "Sugerido"]],
-      body: section.rows.map(({ row, quantity }, i) => [
+      head: [["N°", "Código", "Producto", ...input.months, "Stock", "CPA", "Meses", "Situación", "Necesita", "Meses a cubrir", "Stock almacén", "Sugerido"]],
+      body: section.rows.map(({ row, quantity, cover }, i) => [
         i + 1,
         row.item.medCode,
         row.item.description,
@@ -102,10 +102,11 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
         dec(row.item.months),
         STATUS_LABEL[row.item.status] ?? row.item.status,
         formatNumber(row.need),
+        cover ? String(cover) : "",
         formatNumber(row.warehouseStock),
         formatNumber(quantity),
       ]),
-      foot: [["", "", `${section.rows.length} ${section.rows.length === 1 ? "producto" : "productos"}`, ...input.months.map(() => ""), "", "", "", "", "", "", ""]],
+      foot: [["", "", `${section.rows.length} ${section.rows.length === 1 ? "producto" : "productos"}`, ...input.months.map(() => ""), "", "", "", "", "", "", "", ""]],
       showFoot: "lastPage",
       theme: "grid",
       styles: { font, fontSize: 6.8, cellPadding: 1.1, lineColor: [203, 213, 225], lineWidth: 0.1, textColor: [15, 23, 42], valign: "middle" },
@@ -121,9 +122,10 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
         [4 + m]: { halign: "center", cellWidth: 10 },
         [5 + m]: { halign: "center", cellWidth: 10 },
         [6 + m]: { halign: "left", cellWidth: statusWidth, fontStyle: "bold", overflow: "visible" },
-        [7 + m]: { halign: "center", cellWidth: 13 },
-        [8 + m]: { halign: "center", cellWidth: 13 },
-        [9 + m]: { halign: "center", cellWidth: 12, fontStyle: "bold" },
+        [7 + m]: { halign: "center", cellWidth: 12 },
+        [8 + m]: { halign: "center", cellWidth: 11 },
+        [9 + m]: { halign: "center", cellWidth: 13 },
+        [10 + m]: { halign: "center", cellWidth: 12, fontStyle: "bold" },
       },
       // Pintados: cada mes con consumo y cada situación con su color.
       didParseCell: (data: { section: string; column: { index: number }; row: { index: number }; cell: { styles: { fillColor?: Rgb; textColor?: Rgb } } }) => {
