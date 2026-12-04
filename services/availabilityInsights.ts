@@ -89,6 +89,25 @@ export const expiresBy = (row: Pick<LotRiskRow, "lot">, month: string): boolean 
 /** ¿Esa fecha cae hasta el último día de ese mes (`YYYYMM`)? Sin fecha, no. */
 export const expiresByDate = (date: Date | null | undefined, month: string): boolean => !!date && monthKeyOf(date) <= month;
 
+/**
+ * El mismo lote (número y vencimiento) repartido en varias farmacias de una misma unidad —la F01
+ * y las farmacias de un hospital— en una sola fila, con los saldos sumados (2026-12-04: el
+ * usuario veía el lote 220529B del Hospital Bellavista tres veces, 62 + 9 + 8, sin saber por
+ * qué). El riesgo no cambia: con el mismo vencimiento, FEFO consume lo mismo junto o separado.
+ * Las farmacias quedan en `site`, separadas por coma.
+ */
+export const mergeSameLots = (item: AvailabilityItem): AvailabilityItem => {
+  const byKey = new Map<string, Lot>();
+  for (const l of item.lots) {
+    const key = `${l.lot}|${l.expiry?.getTime() ?? ""}`;
+    const e = byKey.get(key);
+    if (!e) { byKey.set(key, { ...l }); continue; }
+    e.balance += l.balance;
+    if (l.site && !(e.site ?? "").split(", ").includes(l.site)) e.site = e.site ? `${e.site}, ${l.site}` : l.site;
+  }
+  return byKey.size === item.lots.length ? item : { ...item, lots: [...byKey.values()] };
+};
+
 export interface LotRiskReport {
   rows: LotRiskRow[];
   value: number;

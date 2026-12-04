@@ -14,7 +14,7 @@ import {
   DME_LEVEL_LABEL, averageConsumption, type AvailabilityItem, type AvailabilityReport, type StatusCounts, type EstablishmentSummary, type LevelThresholds, type MicroredSummary, type WarehouseItem,
 } from "../services/availabilityReport";
 import {
-  isStill, PEAK_MIN_MONTHS, expiresBy, expiresByDate, lotExpiryOf,
+  isStill, PEAK_MIN_MONTHS, expiresBy, expiresByDate, lotExpiryOf, mergeSameLots,
   EXPIRY_BUCKETS, EXPIRY_BUCKET_LABEL, isSeparateSite, pharmacyKind, XYZ_LABEL, abcXyzReport, consumptionReport, lotRiskOf, lotRiskReport, overstockAtRisk, overstockReport, planUsage, productGapReport, redistributionPlan, siteGapReport, warehouseReport,
   type AbcProduct, type ClassifiedItem, type LotRiskRow, type OverstockRow, type PeakRow, type PlanRow, type PlanSource, type ProductGap, type SiteGapRow, type WarehouseRow,
 } from "../services/availabilityInsights";
@@ -712,7 +712,7 @@ const INFO = {
 
 export const SummaryReport: React.FC<{ ctx: ReportContext; levelCounts: Record<DmeLevel, number>; onLevel: (l: DmeLevel) => void; onMicrored: (m: string) => void }> = ({ ctx, levelCounts, onLevel, onMicrored }) => {
   const { report, levels: lv } = ctx;
-  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(report.items), ctx.asOf), [ctx.byPharmacy, report.items, ctx.asOf]);
+  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(report.items).map(mergeSameLots), ctx.asOf), [ctx.byPharmacy, report.items, ctx.asOf]);
   const over = useMemo(() => overstockReport(report.items, ctx.sobreMin), [report.items, ctx.sobreMin]);
   // Punto D: el dinero del sobrestock que además vence en 12 meses ya está en la otra tarjeta.
   const overlap = useMemo(() => overstockAtRisk(over.rows, risk.rows), [over, risk]);
@@ -1131,7 +1131,7 @@ export const EstablishmentDetail: React.FC<{ ctx: ReportContext; code: string; o
   const siblings = useMemo(() => pharmacyGroups(ctx.pharmacy).get(ipressCode) ?? [], [ctx.pharmacy, ipressCode]);
   const parent = ctx.report.establishments.find((x) => x.code === ipressCode);
   const [status, setStatus] = useState<StockStatus | "ALL" | "RISK">("ALL");
-  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(items), ctx.asOf), [ctx.byPharmacy, items, ctx.asOf]);
+  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(items).map(mergeSameLots), ctx.asOf), [ctx.byPharmacy, items, ctx.asOf]);
   const riskKeys = useMemo(() => new Set(risk.rows.map((r) => r.item.medCode)), [risk]);
   const monthlyValue = useMemo(() => ctx.months.map((_, i) => items.reduce((a, it) => a + (it.consumption[i] || 0) * (it.price || 0), 0)), [items, ctx.months]);
   const avgValue = monthlyValue.filter((v) => v > 0).reduce((a, b) => a + b, 0) / Math.max(1, monthlyValue.filter((v) => v > 0).length);
@@ -1705,7 +1705,9 @@ export const ProductGapDrawer: React.FC<{ ctx: ReportContext; gap: ProductGap | 
 
 export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   const { anchor, toTable } = useTableAnchor();
-  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(ctx.report.items), ctx.asOf), [ctx.byPharmacy, ctx.report.items, ctx.asOf]);
+  // Un lote repartido en varias farmacias de la misma unidad sale una sola vez, con su saldo sumado.
+  const units = useMemo(() => ctx.byPharmacy(ctx.report.items).map(mergeSameLots), [ctx.byPharmacy, ctx.report.items]);
+  const risk = useMemo(() => lotRiskReport(units, ctx.asOf), [units, ctx.asOf]);
   type Bucket = "URGENT" | "ALL" | "NOUSE" | "STILL" | (typeof EXPIRY_BUCKETS)[number];
   const [bucket, setBucketState] = useState<Bucket>("URGENT");
   // «Vence hasta» (pedido del usuario del 2026-12-04: descargar lo que vence hasta un mes). Es otro
@@ -1717,8 +1719,8 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   // Con un mes elegido la tabla lista todos los lotes que vencen hasta ese mes, también los que se
   // alcanzan a usar (0 en riesgo); los gráficos siguen siendo del valor en riesgo.
   const allLots = useMemo(
-    () => ctx.byPharmacy(ctx.report.items).flatMap((it) => lotExpiryOf(it, ctx.asOf)).sort((a, b) => b.value - a.value || a.monthsToExpiry - b.monthsToExpiry),
-    [ctx.byPharmacy, ctx.report.items, ctx.asOf],
+    () => units.flatMap((it) => lotExpiryOf(it, ctx.asOf)).sort((a, b) => b.value - a.value || a.monthsToExpiry - b.monthsToExpiry),
+    [units, ctx.asOf],
   );
   // Un solo botón de filtros con el plazo y «Vence hasta» (mes de una lista y año escrito; pedido
   // del usuario del 2026-12-04: nada de una lista larga de meses).
@@ -2171,7 +2173,7 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
     return { value, needs };
   }, [ctx]);
   const movable = movableNeeds.value;
-  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(ctx.report.items), ctx.asOf), [ctx.byPharmacy, ctx.report.items, ctx.asOf]);
+  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(ctx.report.items).map(mergeSameLots), ctx.asOf), [ctx.byPharmacy, ctx.report.items, ctx.asOf]);
   const overlap = useMemo(() => overstockAtRisk(data.rows, risk.rows), [data, risk]);
   const columns: Column<OverstockRow>[] = [
     { key: "description", label: "Producto", sort: (r) => r.item.description, render: (r) => <ProductCell code={r.item.medCode} description={r.item.description} sub={r.item.name} /> },
