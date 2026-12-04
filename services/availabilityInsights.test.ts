@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { StockStatus } from "../types";
 import type { AvailabilityItem } from "./availabilityReport";
 import {
-  abcXyzReport, asSupplier, hasOutflows, isStill, lotRiskReport, overstockAtRisk, consumptionReport, isSeparateSite, planUsage, redistributionPlan, siteGapReport, lotRiskOf, pharmacyKind, overstockReport, peakOf, productGapReport, variationOf, warehouseReport, xyzOf,
+  abcXyzReport, asSupplier, expiresBy, expiryMonthOptions, hasOutflows, isStill, lotRiskReport, overstockAtRisk, consumptionReport, isSeparateSite, planUsage, redistributionPlan, siteGapReport, lotRiskOf, pharmacyKind, overstockReport, peakOf, productGapReport, variationOf, warehouseReport, xyzOf,
 } from "./availabilityInsights";
 
 const today = new Date(2026, 9, 7);
@@ -41,6 +41,17 @@ describe("riesgo de vencimiento por lote (FEFO)", () => {
 
   it("sin consumo todo el saldo está en riesgo", () => {
     expect(lotRiskOf(item({ cpa: 0, lots: [{ lot: "A", expiry: inMonths(20), balance: 15 }] }), today)[0].atRisk).toBe(15);
+  });
+
+  it("«Vence hasta»: meses del corte al último lote, y entra lo que vence hasta fin de ese mes (vencidos también)", () => {
+    const asOf = new Date(2026, 10, 30);
+    const lot = (expiry: Date | null) => ({ lot: { lot: "A", expiry, balance: 1 } });
+    const rows = [lot(new Date(2026, 8, 15)), lot(new Date(2027, 2, 31)), lot(new Date(2027, 1, 1)), lot(null)];
+    expect(expiryMonthOptions(rows, asOf)).toEqual(["202611", "202612", "202701", "202702", "202703"]);
+    expect(rows.map((r) => expiresBy(r, "202702"))).toEqual([true, false, true, false]);
+    expect(expiryMonthOptions([lot(new Date(2026, 5, 1))], asOf)).toEqual(["202611"]);
+    expect(expiryMonthOptions([lot(new Date(2099, 0, 1))], asOf)).toHaveLength(60);
+    expect(expiryMonthOptions([], asOf)).toEqual([]);
   });
 });
 

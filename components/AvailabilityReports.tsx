@@ -5,7 +5,7 @@ import { StockStatus } from "../types";
 import type { DmeLevel } from "../services/stockStatus";
 import { formatOneDecimal } from "../services/stockStatus";
 import { formatNumber } from "../services/numberFormat";
-import { STATUS_LABEL, buildTableWorkbook, monthLabel, type TableSheet } from "../services/availabilityExport";
+import { STATUS_LABEL, buildTableWorkbook, monthFull, monthLabel, type TableSheet } from "../services/availabilityExport";
 import { saveAs } from "file-saver";
 import { monthsCount } from "../services/availabilityHistory";
 import { CustomSelect } from "./ui/CustomSelect";
@@ -14,7 +14,7 @@ import {
   DME_LEVEL_LABEL, averageConsumption, type AvailabilityItem, type AvailabilityReport, type StatusCounts, type EstablishmentSummary, type LevelThresholds, type MicroredSummary, type WarehouseItem,
 } from "../services/availabilityReport";
 import {
-  isStill, PEAK_MIN_MONTHS,
+  isStill, PEAK_MIN_MONTHS, expiresBy, expiryMonthOptions,
   EXPIRY_BUCKETS, EXPIRY_BUCKET_LABEL, isSeparateSite, pharmacyKind, XYZ_LABEL, abcXyzReport, consumptionReport, lotRiskOf, lotRiskReport, overstockAtRisk, overstockReport, planUsage, productGapReport, redistributionPlan, siteGapReport, warehouseReport,
   type AbcProduct, type ClassifiedItem, type LotRiskRow, type OverstockRow, type PeakRow, type PlanRow, type PlanSource, type ProductGap, type SiteGapRow, type WarehouseRow,
 } from "../services/availabilityInsights";
@@ -1666,10 +1666,18 @@ export const ProductGapDrawer: React.FC<{ ctx: ReportContext; gap: ProductGap | 
 export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   const { anchor, toTable } = useTableAnchor();
   const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(ctx.report.items), ctx.asOf), [ctx.byPharmacy, ctx.report.items, ctx.asOf]);
-  const [bucket, setBucket] = useState<"URGENT" | "ALL" | "NOUSE" | "STILL" | (typeof EXPIRY_BUCKETS)[number]>("URGENT");
+  type Bucket = "URGENT" | "ALL" | "NOUSE" | "STILL" | (typeof EXPIRY_BUCKETS)[number];
+  const [bucket, setBucketState] = useState<Bucket>("URGENT");
+  // «Vence hasta» (pedido del usuario del 2026-12-04: descargar lo que vence hasta un mes). Es otro
+  // plazo, así que elegir un mes pasa a «Todos» si había un plazo elegido, y elegir un plazo lo quita.
+  const [until, setUntilState] = useState<string | null>(null);
+  const timeBucket = (b: Bucket) => b !== "ALL" && b !== "NOUSE" && b !== "STILL";
+  const setBucket = (b: Bucket) => { setBucketState(b); if (timeBucket(b)) setUntilState(null); };
+  const setUntil = (m: string | null) => { setUntilState(m); if (m && timeBucket(bucket)) setBucketState("ALL"); };
+  const untilOptions = useMemo(() => expiryMonthOptions(risk.rows, ctx.asOf), [risk, ctx.asOf]);
   // Establecimiento elegido en el gráfico de la derecha: filtra la tabla y las columnas.
   const [est, setEst] = useState<string | null>(null);
-  const inBucket = (r: LotRiskRow) => bucket === "ALL" || (bucket === "URGENT" ? r.bucket !== "LATER" : bucket === "NOUSE" ? r.item.cpa <= 0 : bucket === "STILL" ? isStill(r.item) : r.bucket === bucket);
+  const inBucket = (r: LotRiskRow) => (!until || expiresBy(r, until)) && (bucket === "ALL" || (bucket === "URGENT" ? r.bucket !== "LATER" : bucket === "NOUSE" ? r.item.cpa <= 0 : bucket === "STILL" ? isStill(r.item) : r.bucket === bucket));
   // Cada gráfico sigue al filtro del otro, así sus cifras coinciden con la tabla (como en Sobrestock).
   const byEst = useMemo(() => {
     const m = new Map<string, { name: string; value: number; lots: number }>();
@@ -1684,19 +1692,20 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
     const top = all.slice(0, 10);
     const chosen = est ? all.find(([code]) => code === est) : undefined;
     return chosen && !top.includes(chosen) ? [...top, chosen] : top;
-  }, [risk, bucket, est]);
+  }, [risk, bucket, until, est]);
   const estBuckets = useMemo(() => {
     const out = Object.fromEntries(EXPIRY_BUCKETS.map((b) => [b, { value: 0, lots: 0 }])) as Record<string, { value: number; lots: number }>;
     for (const r of risk.rows) {
       if (est && r.item.ipressCode !== est) continue;
+      if (until && !expiresBy(r, until)) continue;
       const o = out[r.bucket];
       if (o) { o.value += r.value; o.lots++; }
     }
     return out;
-  }, [risk, est]);
+  }, [risk, est, until]);
   const rows = risk.rows.filter((r) => inBucket(r) && (!est || r.item.ipressCode === est));
   const estName = est ? byEst.find(([code]) => code === est)?.[1].name ?? est : "";
-  const bucketTitle: Record<string, string> = { URGENT: "próximos 12 meses", ALL: "todos los lotes", NOUSE: "productos sin consumo", STILL: "sin ningún movimiento", ...EXPIRY_BUCKET_LABEL };
+  const bucketTitle: Record<string, string> = { URGENT: "próximos 12 meses", ALL: until ? `vencen hasta ${monthFull(until)}` : "todos los lotes", NOUSE: "productos sin consumo", STILL: "sin ningún movimiento", ...EXPIRY_BUCKET_LABEL };
   const bucketColor: Record<string, string> = { EXPIRED: "#7f1d1d", M3: "#dc2626", M6: "#f97316", M12: "#f59e0b", LATER: "#94a3b8" };
   const whereOf = (it: AvailabilityItem) => siteLabel(ctx, it);
   const columns: Column<LotRiskRow>[] = [
@@ -1737,7 +1746,7 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
         info={INFO.expiry}
         rows={rows}
         columns={columns}
-        excel={{ name: "Vencimientos", title: "Lotes en riesgo de vencer sin usarse", subtitle: ctx.reportTitle, columns: [
+        excel={{ name: "Vencimientos", title: until ? `Lotes en riesgo de vencer sin usarse · vencen hasta ${monthFull(until)}` : "Lotes en riesgo de vencer sin usarse", subtitle: ctx.reportTitle, columns: [
           ...xSite(ctx, (r: LotRiskRow) => r.item), ...xProduct((r: LotRiskRow) => r.item), { header: "Lote", width: 14, value: (r) => r.lot.lot },
           { header: "Vence", width: 12, fmt: "date", value: (r) => r.lot.expiry ?? "" }, { header: "Meses al vencimiento", width: 12, fmt: "dec1", value: (r) => r.monthsToExpiry },
           { header: "Saldo", width: 10, fmt: "int", value: (r) => r.lot.balance }, { header: "CPA", width: 9, fmt: "dec1", value: (r) => r.item.cpa }, { header: "Por consumir", width: 11, fmt: "int", value: (r) => r.usable },
@@ -1748,7 +1757,11 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
         searchOf={(r) => `${r.item.medCode} ${r.item.description} ${whereOf(r.item)} ${r.lot.lot}`}
         placeholder="Buscar producto, lote o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
-        toolbar={<><Pills value={bucket} onChange={setBucket} options={[{ value: "URGENT", label: "Próximos 12 meses" }, ...EXPIRY_BUCKETS.map((b) => ({ value: b, label: EXPIRY_BUCKET_LABEL[b], count: risk.byBucket[b].lots })), { value: "NOUSE", label: "Sin consumo" }, ...(ctx.hasOutflows ? [{ value: "STILL" as const, label: "Sin ningún movimiento", count: risk.stillLots }] : []), { value: "ALL", label: "Todos" }]} />{est && <button type="button" onClick={() => setEst(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}</>}
+        toolbar={<><Pills value={bucket} onChange={setBucket} options={[{ value: "URGENT", label: "Próximos 12 meses" }, ...EXPIRY_BUCKETS.map((b) => ({ value: b, label: EXPIRY_BUCKET_LABEL[b], count: risk.byBucket[b].lots })), { value: "NOUSE", label: "Sin consumo" }, ...(ctx.hasOutflows ? [{ value: "STILL" as const, label: "Sin ningún movimiento", count: risk.stillLots }] : []), { value: "ALL", label: "Todos" }]} /><CustomSelect
+          size="md" prefix="Vence hasta" ariaLabel="Vence hasta" containerClassName="w-full md:w-60 shrink-0" menuMinWidth={240} searchable
+          value={until ?? ""} onChange={(v) => { setUntil(v || null); toTable(); }}
+          options={[{ value: "", label: "Cualquier fecha" }, ...untilOptions.map((m) => ({ value: m, label: monthFull(m) }))]}
+        />{est && <button type="button" onClick={() => setEst(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}</>}
         card={(r) => (
           <>
             <ProductCell code={r.item.medCode} description={r.item.description} sub={whereOf(r.item)} />
