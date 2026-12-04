@@ -15,7 +15,8 @@ export interface AttentionPdfSection {
   code: string;
   name: string;
   microred: string;
-  rows: Array<{ row: AttentionRow; quantity: number }>;
+  /** Lo que falta atender, con la cantidad sugerida (la decide el digitador). */
+  rows: Array<{ row: Pick<AttentionRow, "item" | "need" | "warehouseStock">; quantity: number }>;
 }
 
 export interface AttentionPdfInput {
@@ -70,7 +71,7 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
     runAutoTable(doc, {
       startY: 29 + lines.length * 4.3 + 2,
       margin: { left: 10, right: 10, bottom: 14 },
-      head: [["N°", "Código", "Producto", ...input.months, "Stock", "CPA", "Meses", "Situación", "Necesita 6 meses", "Stock almacén", "Atender"]],
+      head: [["N°", "Código", "Producto", ...input.months, "Stock", "CPA", "Meses", "Situación", "Necesita 6 meses", "Stock almacén", "Sugerido"]],
       body: section.rows.map(({ row, quantity }, i) => [
         i + 1,
         row.item.medCode,
@@ -84,7 +85,7 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
         formatNumber(row.warehouseStock),
         formatNumber(quantity),
       ]),
-      foot: [["", "", `${section.rows.length} productos`, ...input.months.map(() => ""), "", "", "", "", "", "", ""]],
+      foot: [["", "", `${section.rows.length} ${section.rows.length === 1 ? "producto" : "productos"}`, ...input.months.map(() => ""), "", "", "", "", "", "", ""]],
       showFoot: "lastPage",
       theme: "grid",
       styles: { font, fontSize: 6.8, cellPadding: 1.1, lineColor: [203, 213, 225], lineWidth: 0.1, textColor: [15, 23, 42], valign: "middle" },

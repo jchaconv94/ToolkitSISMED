@@ -173,17 +173,58 @@ export const attentionPlan = (
   return { rows, products: products.sort((a, b) => a.description.localeCompare(b.description, "es")), skipped };
 };
 
-/** Lo elegido a mano (`ipress|medCode` → cantidad) por encima de lo propuesto. */
-export type AttentionEdits = Record<string, number>;
-export const attentionKey = (r: Pick<AttentionRow, "item">) => `${r.item.ipressCode}|${r.item.medCode}`;
-export const quantityOf = (r: AttentionRow, edits: AttentionEdits) => edits[attentionKey(r)] ?? r.proposed;
+/** Cómo está un esencial de un establecimiento en la atención. */
+export type SiteState = "pending" | "attended" | "ok";
 
-/** Cuánto queda del stock del almacén de cada producto con lo elegido (negativo: no alcanza). */
-export const stockLeft = (rows: AttentionRow[], edits: AttentionEdits): Map<string, number> => {
-  const left = new Map<string, number>();
-  for (const r of rows) {
-    const key = r.item.medCode;
-    left.set(key, (left.get(key) ?? r.warehouseStock) - quantityOf(r, edits));
-  }
-  return left;
+export const SITE_STATE_LABEL: Record<SiteState, string> = {
+  pending: "Por atender",
+  attended: "Ya atendido",
+  ok: "No necesita",
+};
+
+export interface SiteRow {
+  item: AvailabilityItem;
+  state: SiteState;
+  /** Lo que el almacén le envió desde el corte (con su grupo de fusionados) y en qué guías. */
+  attended: number;
+  guides: string[];
+  /** Lo que le falta para 6 meses (0 si no entra en la atención). */
+  need: number;
+  warehouseStock: number;
+  /** La sugerencia del reparto; la cantidad la decide el digitador. */
+  suggested: number;
+}
+
+/**
+ * El reporte de un establecimiento (2026-12-04, pedido del usuario: «todos los medicamentos
+ * esenciales que tiene ese establecimiento y los que ya atendió…, y los que falta atender con su
+ * sugerencia»): cada esencial con lo ya atendido y, si falta, lo sugerido del reparto de
+ * `attentionPlan` (que mira a todos los establecimientos para que el stock alcance).
+ */
+export const siteReport = (
+  items: AvailabilityItem[],
+  site: string,
+  attended: ReturnType<typeof attendedSince>,
+  warehouseStock: Map<string, number>,
+  plan: ReturnType<typeof attentionPlan>,
+  opts: AttentionOptions = DEFAULT_ATTENTION,
+): SiteRow[] => {
+  const suggested = new Map(plan.rows.filter((r) => r.item.ipressCode === site).map((r) => [r.item.medCode, r.proposed]));
+  return items
+    .filter((it) => it.ipressCode === site)
+    .map((item) => {
+      const sent = attendedOf(attended, item);
+      const need = needsAttention(item, opts);
+      const state: SiteState = sent.quantity > 0 ? "attended" : need > 0 ? "pending" : "ok";
+      return {
+        item,
+        state,
+        attended: sent.quantity,
+        guides: sent.guides,
+        need,
+        warehouseStock: codesOf(item).reduce((a, c) => a + (warehouseStock.get(c) ?? 0), 0),
+        suggested: state === "pending" ? suggested.get(item.medCode) ?? 0 : 0,
+      };
+    })
+    .sort((a, b) => a.item.description.localeCompare(b.item.description, "es"));
 };

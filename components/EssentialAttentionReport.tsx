@@ -1,14 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, FileDown, FolderOpen, Loader2, PackageCheck, RefreshCw, Store, Upload, Warehouse } from "lucide-react";
-import { StockStatus } from "../types";
+import { CheckCircle2, ChevronLeft, ChevronRight, FileDown, FolderOpen, Loader2, PackageCheck, RefreshCw, Store, Upload, Warehouse } from "lucide-react";
 import type { AvailabilityItem } from "../services/availabilityReport";
-import { monthFull, monthLabel } from "../services/availabilityExport";
+import { monthFull, monthLabel, STATUS_LABEL } from "../services/availabilityExport";
 import { formatNumber } from "../services/numberFormat";
-import {
-  attendedSince, attentionKey, attentionPlan, dayAfterCut, quantityOf, stockLeft,
-  type AttentionEdits, type AttentionRow,
-} from "../services/essentialAttention";
-import { buildAttentionPdf } from "../services/essentialAttentionPdf";
+import { attendedSince, attentionPlan, dayAfterCut, siteReport, SITE_STATE_LABEL, type SiteRow, type SiteState } from "../services/essentialAttention";
+import { buildAttentionPdf, type AttentionPdfSection } from "../services/essentialAttentionPdf";
 import { loadSource } from "../services/guidesReviewClient";
 import type { WarehouseSource } from "../services/guidesReviewLoad";
 import {
@@ -16,16 +12,18 @@ import {
   type FolderHandle, type SourceFiles,
 } from "../services/guidesReviewSources";
 import { chooseSaveTarget } from "../services/saveFile";
-import { EmptyState, KpiCard, KpiStrip, filterInputClass } from "./ui/kit";
-import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
+import { CustomSelect } from "./ui/CustomSelect";
 import { useIsDesktop } from "./ui/useIsDesktop";
-import { ProductCell, ReportTable, StatusPill, dec, downloadTableExcel, money, monthShort, type Column, type ReportContext } from "./AvailabilityReports";
+import { EmptyState, KpiCard, KpiStrip, StatusChip, type Tone } from "./ui/kit";
+import { ProductCell, ReportTable, StatusPill, dec, money, monthShort, type Column, type ReportContext } from "./AvailabilityReports";
 
 /**
  * Atención de medicamentos esenciales (2026-12-04, pedido del usuario: reemplaza su libro
- * «MEDICAMENTOS ESENCIALES A NIVEL REGIONAL.xlsm»). Con los esenciales de Disponibilidad, las
- * guías de salida y el stock actual del SISMED del almacén (la misma carpeta de Revisión de
- * guías), arma lo que hay que atender a cada establecimiento y lo imprime. Reglas en
+ * «MEDICAMENTOS ESENCIALES A NIVEL REGIONAL.xlsm»). Una página, no una ventana (pedido del
+ * usuario): se elige o busca el establecimiento y sale su reporte con todos sus esenciales, los
+ * 12 meses de consumo, lo que el almacén ya le atendió desde el corte y, en lo que falta, la
+ * cantidad sugerida (solo sugerencia: decide el digitador). Lo atendido y el stock salen del
+ * SISMED del almacén (la misma carpeta de Revisión de guías). Reglas en
  * `services/essentialAttention.ts`.
  */
 
@@ -33,20 +31,12 @@ const iso = (s: string) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`
 const pad = (n: number) => String(n).padStart(2, "0");
 const stamp = (ms: number) => { const d = new Date(ms); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const filesStamp = (files: SourceFiles) => Object.keys(files).sort().map((n) => `${n}:${files[n].size}:${files[n].lastModified}`).join("|");
-const safeName = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\w.-]+/g, "_");
+const safeName = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w.-]+/g, "_");
 
-interface Site {
-  code: string;
-  name: string;
-  microred: string;
-  rows: AttentionRow[];
-  desab: number;
-  value: number;
-  /** Productos que el almacén no alcanza a cubrir completos. */
-  short: number;
-}
+const STATE_TONE: Record<SiteState, Tone> = { pending: "warning", attended: "success", ok: "neutral" };
 
 type SourceState = { data: WarehouseSource; readAt: number; fromCopy: boolean } | null;
+type Filter = "ALL" | SiteState;
 
 export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: AvailabilityItem[]; cut: string; username: string }> = ({ ctx, items, cut, username }) => {
   const isDesktop = useIsDesktop();
@@ -113,43 +103,34 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
     if (folder) await readFolder(folder, true);
   };
 
-  // Lo cambiado a mano, en este equipo y para este corte.
-  const editsKey = `atencion-esenciales:${username}:${cut}`;
-  const [edits, setEdits] = useState<AttentionEdits>(() => {
-    try { return JSON.parse(localStorage.getItem(editsKey) || "{}") as AttentionEdits; } catch { return {}; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem(editsKey, JSON.stringify(edits)); } catch { /* sin almacenamiento: solo en esta sesión */ }
-  }, [edits, editsKey]);
-
   const from = cut ? dayAfterCut(cut) : "";
   const stock = source?.data.stock;
-  const plan = useMemo(() => {
-    if (!source || !stock) return null;
-    return attentionPlan(items, attendedSince(source.data.warehouse.lines, from), stock);
-  }, [source, stock, items, from]);
-  const left = useMemo(() => (plan ? stockLeft(plan.rows, edits) : new Map<string, number>()), [plan, edits]);
-  const sites = useMemo<Site[]>(() => {
-    if (!plan) return [];
-    const by = new Map<string, Site>();
-    for (const r of plan.rows) {
-      const it = r.item;
-      const s = by.get(it.ipressCode) ?? { code: it.ipressCode, name: it.name, microred: it.microred, rows: [], desab: 0, value: 0, short: 0 };
-      const q = quantityOf(r, edits);
-      s.rows.push(r);
-      if (it.status === StockStatus.DESABASTECIDO) s.desab++;
-      s.value += q * (it.price || 0);
-      if (q < r.need) s.short++;
-      by.set(it.ipressCode, s);
-    }
-    for (const s of by.values()) s.rows.sort((a, b) => a.item.description.localeCompare(b.item.description, "es"));
-    return [...by.values()].sort((a, b) => b.value - a.value);
-  }, [plan, edits]);
+  const attended = useMemo(() => (source ? attendedSince(source.data.warehouse.lines, from) : null), [source, from]);
+  // El reparto mira a todos los establecimientos, para que el stock del almacén alcance para todos.
+  const plan = useMemo(() => (attended && stock ? attentionPlan(items, attended, stock) : null), [attended, stock, items]);
 
-  const [open, setOpen] = useState<string | null>(null);
-  const openIndex = sites.findIndex((s) => s.code === open);
-  const site = openIndex >= 0 ? sites[openIndex] : null;
-  const [busy, setBusy] = useState(false);
+  // Los establecimientos con esenciales, con cuántos les falta atender.
+  const sites = useMemo(() => {
+    const by = new Map<string, { code: string; name: string; microred: string; pending: number }>();
+    for (const it of items) if (!by.has(it.ipressCode)) by.set(it.ipressCode, { code: it.ipressCode, name: it.name, microred: it.microred, pending: 0 });
+    for (const r of plan?.rows ?? []) { const s = by.get(r.item.ipressCode); if (s) s.pending++; }
+    return [...by.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
+  }, [items, plan]);
+  const [site, setSite] = useState<string>("");
+  useEffect(() => {
+    if (!sites.length || sites.some((s) => s.code === site)) return;
+    // Por omisión, el que más tiene por atender.
+    setSite([...sites].sort((a, b) => b.pending - a.pending)[0].code);
+  }, [sites, site]);
+  const at = sites.findIndex((s) => s.code === site);
+  const current = at >= 0 ? sites[at] : null;
+
+  const rows = useMemo<SiteRow[]>(() => (plan && attended && stock && site ? siteReport(items, site, attended, stock, plan) : []), [plan, attended, stock, items, site]);
+  const [filter, setFilter] = useState<Filter>("ALL");
+  const counts = useMemo(() => ({ pending: rows.filter((r) => r.state === "pending").length, attended: rows.filter((r) => r.state === "attended").length, ok: rows.filter((r) => r.state === "ok").length }), [rows]);
+  const shown = filter === "ALL" ? rows : rows.filter((r) => r.state === filter);
+  const suggestedValue = rows.reduce((a, r) => a + r.suggested * (r.item.price || 0), 0);
+  const short = rows.filter((r) => r.state === "pending" && r.suggested < r.need).length;
 
   const warehouseName = source ? (() => {
     const code = source.data.warehouse.code;
@@ -157,10 +138,18 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
     return name ? `${code} · ${name}` : code;
   })() : "";
 
-  const printSites = async (list: Site[]) => {
-    const sections = list.map((s) => ({ code: s.code, name: s.name, microred: s.microred, rows: s.rows.map((row) => ({ row, quantity: quantityOf(row, edits) })).filter((x) => x.quantity > 0) })).filter((s) => s.rows.length);
+  const [busy, setBusy] = useState(false);
+  /** La hoja de atención: lo que falta atender, con lo sugerido. */
+  const sectionOf = (code: string): AttentionPdfSection | null => {
+    if (!plan || !attended || !stock) return null;
+    const s = sites.find((x) => x.code === code);
+    const pending = siteReport(items, code, attended, stock, plan).filter((r) => r.state === "pending");
+    return s && pending.length ? { code: s.code, name: s.name, microred: s.microred, rows: pending.map((r) => ({ row: r, quantity: r.suggested })) } : null;
+  };
+  const print = async (codes: string[]) => {
+    const sections = codes.map(sectionOf).filter((x): x is AttentionPdfSection => !!x);
     if (!sections.length) return;
-    const name = list.length === 1 ? `Atencion_esenciales_${list[0].code}_${safeName(list[0].name)}.pdf` : `Atencion_esenciales_${cut}.pdf`;
+    const name = sections.length === 1 ? `Atencion_esenciales_${sections[0].code}_${safeName(sections[0].name)}.pdf` : `Atencion_esenciales_${cut}.pdf`;
     const target = await chooseSaveTarget(name);
     if (!target) return;
     setBusy(true);
@@ -172,51 +161,22 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
     }
   };
 
-  const excelAll = () => downloadTableExcel({
-    name: "Atención esenciales",
-    title: `Atención de medicamentos esenciales · sin lo atendido desde el ${iso(from)}`,
-    subtitle: ctx.reportTitle,
-    columns: [
-      { header: "Cód. establecimiento", width: 14, value: (r: AttentionRow) => r.item.ipressCode },
-      { header: "Establecimiento", width: 34, align: "left", value: (r: AttentionRow) => r.item.name },
-      { header: "Microred", width: 22, align: "left", value: (r: AttentionRow) => r.item.microred },
-      { header: "Código SISMED", width: 11, value: (r: AttentionRow) => r.item.medCode },
-      { header: "Producto", width: 48, align: "left", value: (r: AttentionRow) => r.item.description },
-      ...ctx.months.map((m, k) => ({ header: monthLabel(m), width: 9, fmt: "int" as const, value: (r: AttentionRow) => r.item.consumption[k] ?? 0 })),
-      { header: "Stock", width: 10, fmt: "int", value: (r: AttentionRow) => r.item.stock },
-      { header: "CPA", width: 9, fmt: "dec1", value: (r: AttentionRow) => r.item.cpa },
-      { header: "Meses", width: 9, fmt: "dec1", value: (r: AttentionRow) => (Number.isFinite(r.item.months) ? r.item.months : "") },
-      { header: "Situación", width: 14, value: (r: AttentionRow) => statusText(r.item.status) },
-      { header: "Necesita (6 meses)", width: 13, fmt: "int", value: (r: AttentionRow) => r.need },
-      { header: "Stock almacén", width: 12, fmt: "int", value: (r: AttentionRow) => r.warehouseStock },
-      { header: "Atender", width: 11, fmt: "int", value: (r: AttentionRow) => quantityOf(r, edits) },
-      { header: "Precio", width: 10, fmt: "money", value: (r: AttentionRow) => r.item.price || 0 },
-      { header: "Valor", width: 12, fmt: "money", value: (r: AttentionRow) => quantityOf(r, edits) * (r.item.price || 0) },
-    ],
-  }, sites.flatMap((s) => s.rows));
-
   if (!items.length) {
     return <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"><EmptyState title="Sin medicamentos esenciales" description="El TFORMDET no trae la clasificación de esenciales (Toolkit 2.2.5 o superior). Vuelva a sacar la consulta TFORMDET con el Toolkit actualizado." /></div>;
   }
 
-  const totals = {
-    sites: sites.length,
-    rows: sites.reduce((a, s) => a + s.rows.length, 0),
-    value: sites.reduce((a, s) => a + s.value, 0),
-    shortProducts: plan ? plan.products.filter((p) => p.warehouseStock < p.need).length : 0,
-  };
-
-  const columns: Column<Site>[] = [
-    { key: "name", label: "Establecimiento", sort: (s) => s.name, render: (s) => <span className="block min-w-[10rem]"><span className="block font-semibold text-slate-800 [overflow-wrap:anywhere]">{s.name}</span><span className="block text-[11.5px] text-slate-500">{s.code} · {s.microred}</span></span> },
-    { key: "rows", label: "Productos", align: "right", sort: (s) => s.rows.length, firstDir: "desc", render: (s) => <span className="font-mono font-bold">{formatNumber(s.rows.length)}</span> },
-    { key: "desab", label: "Desabastecidos", align: "right", sort: (s) => s.desab, firstDir: "desc", render: (s) => <span className={`font-mono ${s.desab ? "font-bold text-red-700" : "text-slate-400"}`}>{formatNumber(s.desab)}</span> },
-    { key: "short", label: "No alcanza", align: "right", sort: (s) => s.short, firstDir: "desc", render: (s) => <span className={`font-mono ${s.short ? "text-amber-700" : "text-slate-400"}`}>{formatNumber(s.short)}</span> },
-    { key: "value", label: "Valor a atender", align: "right", sort: (s) => s.value, firstDir: "desc", render: (s) => <span className="font-mono font-bold text-slate-900">{money(s.value)}</span> },
-    { key: "pdf", label: "", render: (s) => (
-      <button type="button" onClick={(e) => { e.stopPropagation(); void printSites([s]); }} disabled={busy} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-        <FileDown className="h-3.5 w-3.5 text-teal-700" />PDF
-      </button>
-    ) },
+  const monthCell = (v: number) => <span className={`font-mono ${v ? "text-slate-800" : "text-slate-300"}`}>{formatNumber(v)}</span>;
+  const columns: Column<SiteRow>[] = [
+    { key: "description", label: "Producto", sort: (r) => r.item.description, render: (r) => <ProductCell code={r.item.medCode} description={r.item.description} /> },
+    ...ctx.months.map((m, k): Column<SiteRow> => ({ key: `m${k}`, label: monthShort(m), align: "right", tight: true, render: (r) => monthCell(r.item.consumption[k] ?? 0) })),
+    { key: "stock", label: "Stock", align: "right", tight: true, sort: (r) => r.item.stock, firstDir: "desc", render: (r) => <span className="font-mono">{formatNumber(r.item.stock)}</span> },
+    { key: "cpa", label: "CPA", align: "right", tight: true, sort: (r) => r.item.cpa, firstDir: "desc", render: (r) => <span className="font-mono">{dec(r.item.cpa)}</span> },
+    { key: "months", label: "Meses", align: "right", tight: true, sort: (r) => (Number.isFinite(r.item.months) ? r.item.months : 1e9), render: (r) => <span className="font-mono">{dec(r.item.months)}</span> },
+    { key: "status", label: "Situación", sort: (r) => r.item.status, render: (r) => <StatusPill status={r.item.status} /> },
+    { key: "attended", label: "Atendido", align: "right", tight: true, sort: (r) => r.attended, firstDir: "desc", render: (r) => (r.attended ? <span className="block leading-tight"><b className="font-mono text-emerald-700">{formatNumber(r.attended)}</b><span className="block whitespace-nowrap text-[11px] text-slate-400">{r.guides.length === 1 ? `guía ${r.guides[0]}` : `${r.guides.length} guías`}</span></span> : <span className="text-slate-300">—</span>) },
+    { key: "need", label: "Necesita 6 meses", align: "right", tight: true, sort: (r) => r.need, firstDir: "desc", render: (r) => (r.need ? <span className="font-mono">{formatNumber(r.need)}</span> : <span className="text-slate-300">—</span>) },
+    { key: "warehouse", label: "Stock almacén", align: "right", tight: true, sort: (r) => r.warehouseStock, firstDir: "desc", render: (r) => <span className="font-mono text-slate-600">{formatNumber(r.warehouseStock)}</span> },
+    { key: "suggested", label: "Sugerido", align: "right", tight: true, sort: (r) => r.suggested, firstDir: "desc", render: (r) => (r.state === "pending" ? <span className="font-mono font-bold text-teal-800">{formatNumber(r.suggested)}</span> : <span className="text-slate-300" title={SITE_STATE_LABEL[r.state]}>—</span>) },
   ];
 
   return (
@@ -259,156 +219,88 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
         </div>
       </div>
 
-      {plan && (
+      {plan && current && (
         <>
+          {/* El establecimiento: se busca por código o nombre, y ‹ › para pasar al siguiente. */}
+          <div className="flex flex-col gap-2 md:flex-row md:items-center">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <button type="button" aria-label="Establecimiento anterior" disabled={at <= 0} onClick={() => setSite(sites[at - 1].code)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button>
+              <CustomSelect
+                size="lg" searchable ariaLabel="Establecimiento" prefix={isDesktop ? "Establecimiento" : undefined} containerClassName="min-w-0 flex-1" menuMinWidth={360}
+                value={site} onChange={(v) => { setSite(String(v)); setFilter("ALL"); }}
+                options={sites.map((s) => ({ value: s.code, label: `${s.code} · ${s.name}`, hint: s.microred, count: s.pending }))}
+              />
+              <button type="button" aria-label="Establecimiento siguiente" disabled={at >= sites.length - 1} onClick={() => setSite(sites[at + 1].code)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => void print([site])} disabled={busy || !counts.pending} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-4 text-[13px] font-bold text-white hover:bg-teal-700 disabled:opacity-50 md:flex-none">
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}Imprimir
+              </button>
+              <button type="button" onClick={() => void print(sites.map((s) => s.code))} disabled={busy || !plan.rows.length} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-[13px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 md:flex-none">
+                <FileDown className="h-4 w-4 text-teal-700" />Imprimir todos
+              </button>
+            </div>
+          </div>
+
           <KpiStrip cols="md:grid-cols-2 xl:grid-cols-4">
-            <KpiCard watermark tone="info" icon={<Store />} label="Establecimientos por atender" value={formatNumber(totals.sites)} hint={`${formatNumber(plan.skipped)} productos ya atendidos desde el ${iso(from)}`} />
-            <KpiCard watermark tone="warning" icon={<PackageCheck />} label="Productos por atender" value={formatNumber(totals.rows)} hint="esenciales con 3 meses o menos" />
-            <KpiCard watermark tone="success" label="Valor a atender" value={money(totals.value)} hint="lo propuesto y lo cambiado a mano" />
-            <KpiCard watermark tone="danger" label="No alcanza el almacén" value={formatNumber(totals.shortProducts)} hint="productos con menos stock que lo que se pide" />
+            <KpiCard watermark tone="info" icon={<Store />} label="Esenciales del establecimiento" value={formatNumber(rows.length)} hint={current.microred} onClick={() => setFilter("ALL")} active={filter === "ALL"} />
+            <KpiCard watermark tone="success" icon={<CheckCircle2 />} label="Ya atendidos" value={formatNumber(counts.attended)} hint={`por el almacén desde el ${iso(from)}`} onClick={() => setFilter("attended")} active={filter === "attended"} />
+            <KpiCard watermark tone="warning" icon={<PackageCheck />} label="Por atender" value={formatNumber(counts.pending)} hint={`sugerido ${money(suggestedValue)}`} onClick={() => setFilter("pending")} active={filter === "pending"} />
+            <KpiCard watermark tone="danger" label="No alcanza el almacén" value={formatNumber(short)} hint="por atender con menos stock del que necesita" onClick={() => setFilter("pending")} />
           </KpiStrip>
+
           <ReportTable
-            title="Atención por establecimiento"
-            rows={sites}
+            title={current.name}
+            rows={shown}
             columns={columns}
-            rowKey={(s) => s.code}
-            itemLabel="establecimientos"
-            searchOf={(s) => `${s.code} ${s.name} ${s.microred}`}
-            placeholder="Buscar establecimiento o microred…"
-            onRowClick={(s) => setOpen(s.code)}
+            rowKey={(r) => r.item.medCode}
+            itemLabel="productos"
+            searchOf={(r) => `${r.item.medCode} ${r.item.description}`}
+            placeholder="Buscar producto o código…"
+            onRowClick={(r, list) => ctx.openProduct(r.item, list.map((x) => x.item))}
             toolbar={
-              <>
-                <button type="button" onClick={() => void printSites(sites)} disabled={busy || !sites.length} className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 text-[12.5px] font-bold text-white hover:bg-teal-700 disabled:opacity-50">
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}Imprimir todos
-                </button>
-                <button type="button" onClick={() => void excelAll()} disabled={!sites.length} className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                  <Download className="h-4 w-4 text-teal-700" />Excel
-                </button>
-              </>
+              <CustomSelect
+                size="md" prefix="Mostrar" ariaLabel="Mostrar" containerClassName="w-full md:w-60 shrink-0" menuMinWidth={240}
+                value={filter} onChange={(v) => setFilter(v as Filter)}
+                options={[
+                  { value: "ALL", label: "Todos", count: rows.length },
+                  { value: "pending", label: SITE_STATE_LABEL.pending, count: counts.pending },
+                  { value: "attended", label: SITE_STATE_LABEL.attended, count: counts.attended },
+                  { value: "ok", label: SITE_STATE_LABEL.ok, count: counts.ok },
+                ]}
+              />
             }
-            card={(s) => (
+            excel={{ name: "Atención esenciales", title: `Atención de medicamentos esenciales · ${current.code} ${current.name}`, subtitle: `${ctx.reportTitle} · atendido desde el ${iso(from)}`, columns: [
+              { header: "Código SISMED", width: 11, value: (r: SiteRow) => r.item.medCode },
+              { header: "Producto", width: 48, align: "left", value: (r: SiteRow) => r.item.description },
+              ...ctx.months.map((m, k) => ({ header: monthLabel(m), width: 9, fmt: "int" as const, value: (r: SiteRow) => r.item.consumption[k] ?? 0 })),
+              { header: "Stock", width: 10, fmt: "int", value: (r: SiteRow) => r.item.stock },
+              { header: "CPA", width: 9, fmt: "dec1", value: (r: SiteRow) => r.item.cpa },
+              { header: "Meses", width: 9, fmt: "dec1", value: (r: SiteRow) => (Number.isFinite(r.item.months) ? r.item.months : "") },
+              { header: "Situación", width: 14, value: (r: SiteRow) => STATUS_LABEL[r.item.status] ?? r.item.status },
+              { header: "Atendido", width: 10, fmt: "int", value: (r: SiteRow) => r.attended || "" },
+              { header: "Guías", width: 16, value: (r: SiteRow) => r.guides.join(", ") },
+              { header: "Necesita (6 meses)", width: 13, fmt: "int", value: (r: SiteRow) => r.need || "" },
+              { header: "Stock almacén", width: 12, fmt: "int", value: (r: SiteRow) => r.warehouseStock },
+              { header: "Sugerido", width: 11, fmt: "int", value: (r: SiteRow) => (r.state === "pending" ? r.suggested : "") },
+              { header: "Estado", width: 13, value: (r: SiteRow) => SITE_STATE_LABEL[r.state] },
+            ] }}
+            card={(r) => (
               <>
-                <p className="font-semibold text-slate-800">{s.name}</p>
-                <p className="text-[12px] text-slate-500">{s.code} · {s.microred}</p>
-                <p className="mt-1.5 text-[12px] text-slate-600">{formatNumber(s.rows.length)} productos · {formatNumber(s.desab)} desabastecidos · <b>{money(s.value)}</b></p>
+                <div className="flex items-start justify-between gap-2">
+                  <ProductCell code={r.item.medCode} description={r.item.description} />
+                  <StatusChip label={SITE_STATE_LABEL[r.state]} tone={STATE_TONE[r.state]} />
+                </div>
+                <div className="mt-2 grid grid-cols-6 gap-x-2 gap-y-1 rounded-lg bg-slate-50 p-2 text-center text-[11px]">
+                  {ctx.months.map((m, k) => <span key={m}><span className="block text-[10px] font-bold uppercase text-slate-400">{monthShort(m)}</span>{monthCell(r.item.consumption[k] ?? 0)}</span>)}
+                </div>
+                <p className="mt-1.5 text-[12px] text-slate-600">Stock {formatNumber(r.item.stock)} · CPA {dec(r.item.cpa)} · {dec(r.item.months)} meses{r.attended ? ` · atendido ${formatNumber(r.attended)}` : ""}</p>
+                {r.state === "pending" && <p className="text-[12px] font-bold text-teal-800">Sugerido {formatNumber(r.suggested)} · necesita {formatNumber(r.need)} · almacén {formatNumber(r.warehouseStock)}</p>}
               </>
             )}
           />
         </>
       )}
-
-      {site && (
-        <ResponsiveDialog
-          open
-          size="3xl"
-          onClose={() => setOpen(null)}
-          title={site.name}
-          subtitle={`${site.code} · ${site.microred} · ${formatNumber(site.rows.length)} productos · ${money(site.value)}`}
-          headerAside={
-            <span className="flex items-center gap-1 text-[12.5px] font-bold text-slate-500">
-              <button type="button" aria-label="Establecimiento anterior" disabled={openIndex <= 0} onClick={() => setOpen(sites[openIndex - 1].code)} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-slate-100 disabled:opacity-30"><ChevronLeft className="h-4 w-4" /></button>
-              {openIndex + 1} de {sites.length}
-              <button type="button" aria-label="Establecimiento siguiente" disabled={openIndex >= sites.length - 1} onClick={() => setOpen(sites[openIndex + 1].code)} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-slate-100 disabled:opacity-30"><ChevronRight className="h-4 w-4" /></button>
-            </span>
-          }
-          footer={
-            <>
-              <button type="button" className={dialogSecondaryButton} onClick={() => setEdits((e) => { const next = { ...e }; for (const r of site.rows) delete next[attentionKey(r)]; return next; })}>Volver a lo propuesto</button>
-              <button type="button" className={dialogPrimaryButton} disabled={busy} onClick={() => void printSites([site])}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}Imprimir PDF</button>
-            </>
-          }
-        >
-          <AttentionLines rows={site.rows} months={ctx.months} edits={edits} left={left} isDesktop={isDesktop} onChange={(r, q) => setEdits((e) => ({ ...e, [attentionKey(r)]: q }))} />
-        </ResponsiveDialog>
-      )}
-    </div>
-  );
-};
-
-const statusText = (s: StockStatus) => ({ [StockStatus.DESABASTECIDO]: "Desabastecido", [StockStatus.SUBSTOCK]: "Substock", [StockStatus.NORMOSTOCK]: "Normostock", [StockStatus.SOBRESTOCK]: "Sobrestock", [StockStatus.SIN_ROTACION]: "Sin rotación" }[s] ?? s);
-
-/** Los productos de un establecimiento, con la cantidad a atender editable y lo que le queda al almacén. */
-const AttentionLines: React.FC<{
-  rows: AttentionRow[];
-  /** Meses de consumo (`AAAAMM`), en el orden de `item.consumption`. */
-  months: string[];
-  edits: AttentionEdits;
-  left: Map<string, number>;
-  isDesktop: boolean;
-  onChange: (row: AttentionRow, quantity: number) => void;
-}> = ({ rows, months, edits, left, isDesktop, onChange }) => {
-  // Los 12 meses de consumo, como en el libro (pedido del usuario del 2026-12-04): un mes sin
-  // consumo va en gris, para ver de un vistazo qué meses no consumió.
-  const monthCell = (v: number) => <span className={`font-mono ${v ? "text-slate-800" : "text-slate-300"}`}>{formatNumber(v)}</span>;
-  const input = (r: AttentionRow) => (
-    <span className="ml-auto block w-[4.5rem]">
-    <input
-      aria-label={`Atender ${r.item.description}`}
-      inputMode="numeric"
-      value={String(quantityOf(r, edits))}
-      onChange={(e) => onChange(r, Number(e.target.value.replace(/\D/g, "")) || 0)}
-      className={`${filterInputClass} px-2 text-right font-bold tabular-nums`}
-    />
-    </span>
-  );
-  const leftOf = (r: AttentionRow) => {
-    const v = left.get(r.item.medCode) ?? r.warehouseStock;
-    return <span className={`font-mono ${v < 0 ? "font-bold text-red-700" : "text-slate-600"}`}>{formatNumber(v)}</span>;
-  };
-  if (!isDesktop) {
-    return (
-      <div className="space-y-2">
-        {rows.map((r) => (
-          <div key={attentionKey(r)} className="rounded-xl border border-slate-200 p-3">
-            <ProductCell code={r.item.medCode} description={r.item.description} />
-            <div className="mt-2 grid grid-cols-6 gap-x-2 gap-y-1 rounded-lg bg-slate-50 p-2 text-center text-[11px]">
-              {months.map((m, k) => <span key={m}><span className="block text-[10px] font-bold uppercase text-slate-400">{monthShort(m)}</span>{monthCell(r.item.consumption[k] ?? 0)}</span>)}
-            </div>
-            <p className="mt-1.5 text-[12px] text-slate-600">Stock {formatNumber(r.item.stock)} · CPA {dec(r.item.cpa)} · {dec(r.item.months)} meses · necesita {formatNumber(r.need)}</p>
-            <div className="mt-2 flex items-center justify-between gap-3">
-              <span className="text-[12px] text-slate-500">Almacén: queda {leftOf(r)}</span>
-              {input(r)}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
-  return (
-    <div className="scrollbar-x overflow-x-auto">
-    <table className="w-full min-w-[1080px] text-[12.5px]">
-      <thead>
-        <tr className="border-b border-slate-200 text-[10.5px] font-black uppercase tracking-wider text-slate-500">
-          <th className="px-1.5 py-2 text-left">Producto</th>
-          {months.map((m) => <th key={m} className="px-0.5 py-2 text-center">{monthShort(m)}</th>)}
-          <th className="px-1.5 py-2 text-center">Stock</th>
-          <th className="px-1.5 py-2 text-center">CPA</th>
-          <th className="px-1.5 py-2 text-center">Meses</th>
-          <th className="px-1.5 py-2 text-center">Situación</th>
-          <th className="px-1.5 py-2 text-center">Necesita 6 meses</th>
-          <th className="px-1.5 py-2 text-center">Stock almacén</th>
-          <th className="px-1.5 py-2 text-right">Atender</th>
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-slate-100">
-        {rows.map((r) => (
-          <tr key={attentionKey(r)}>
-            <td className="min-w-[10rem] px-1.5 py-2"><ProductCell code={r.item.medCode} description={r.item.description} /></td>
-            {months.map((m, k) => <td key={m} className="px-0.5 py-2 text-center text-[12px]">{monthCell(r.item.consumption[k] ?? 0)}</td>)}
-            <td className="px-1.5 py-2 text-center font-mono">{formatNumber(r.item.stock)}</td>
-            <td className="px-1.5 py-2 text-center font-mono">{dec(r.item.cpa)}</td>
-            <td className="px-1.5 py-2 text-center font-mono">{dec(r.item.months)}</td>
-            <td className="px-1.5 py-2 text-center"><StatusPill status={r.item.status} /></td>
-            <td className="px-1.5 py-2 text-center font-mono font-bold">{formatNumber(r.need)}</td>
-            <td className="px-1.5 py-2 text-center">
-              <span className="block font-mono text-slate-700">{formatNumber(r.warehouseStock)}</span>
-              <span className="block whitespace-nowrap text-[11px] text-slate-400">queda {leftOf(r)}</span>
-            </td>
-            <td className="px-1.5 py-2 text-right">{input(r)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
     </div>
   );
 };

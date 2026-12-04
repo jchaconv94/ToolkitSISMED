@@ -252,6 +252,8 @@ export interface Column<T> {
    * tabla entre con el menú lateral abierto (pedido del usuario del 2026-12-01).
    */
   hideBelow?: number;
+  /** Columna angosta (cifras cortas, como cada mes de consumo): menos relleno y letra de 12 px. */
+  tight?: boolean;
 }
 
 /* ---------------------------------------------------------------- Excel de una tabla */
@@ -491,7 +493,7 @@ export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card,
                 <tr>
                   {subRows && <th className={`${tableHeadCellClass} w-10 px-2 py-3`} aria-label="Desplegar" />}
                   {shown.map((c) => (
-                    <th key={c.key} aria-sort={c.sort ? ariaSort(headSort(c.key).dir) : undefined} className={`${tableHeadCellClass} ${tableHeadTextClass} px-2 py-3 ${headAlignClass(alignOf(c.key))}`}>{head(c)}</th>
+                    <th key={c.key} aria-sort={c.sort ? ariaSort(headSort(c.key).dir) : undefined} className={`${tableHeadCellClass} ${tableHeadTextClass} ${c.tight ? "px-1" : "px-2"} py-3 ${headAlignClass(alignOf(c.key))}`}>{head(c)}</th>
                   ))}
                 </tr>
               </thead>
@@ -501,7 +503,7 @@ export function ReportTable<T>({ title, info, lead, rows, columns, rowKey, card,
                   const kids = subRows?.(row);
                   const open = !!kids?.length && openRows.has(key);
                   const cells = (r: T, child: boolean) => shown.map((c, ci) => (
-                    <td key={c.key} className={`px-2 py-2 text-[13px] text-slate-700 ${alignOf(c.key) === "center" ? "whitespace-nowrap text-center" : ""} ${child && ci === 0 ? "pl-8" : ""}`}>{c.render(r)}</td>
+                    <td key={c.key} className={`${c.tight ? "px-1 text-[12px]" : "px-2 text-[13px]"} py-2 text-slate-700 ${alignOf(c.key) === "center" ? "whitespace-nowrap text-center" : ""} ${child && ci === 0 ? "pl-8" : ""}`}>{c.render(r)}</td>
                   ));
                   return (
                     <React.Fragment key={key}>

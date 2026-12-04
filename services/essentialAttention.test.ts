@@ -4,7 +4,7 @@ import { buildDbf } from "./dbfTestUtils";
 import { readWarehouseStock } from "./guidesReview";
 import { StockStatus } from "../types";
 import type { AvailabilityItem } from "./availabilityReport";
-import { attendedSince, attentionPlan, dayAfterCut, needsAttention, quantityOf, share, stockLeft } from "./essentialAttention";
+import { attendedSince, attentionPlan, dayAfterCut, needsAttention, share, siteReport } from "./essentialAttention";
 
 const item = (over: Partial<AvailabilityItem>): AvailabilityItem => ({
   red: "BELLAVISTA", microred: "BELLAVISTA", code: "06502", ipressCode: "06502", name: "Hospital II-E Bellavista", category: "II-E",
@@ -62,15 +62,21 @@ describe("Atención de esenciales: el stock del almacén alcanza para todos", ()
     expect(share([{ need: 50, first: true }, { need: 50, first: false }], 0)).toEqual([0, 0]);
   });
 
-  it("lo cambiado a mano manda y el saldo del almacén lo descuenta", () => {
-    const a = item({ status: StockStatus.DESABASTECIDO, cpa: 10 });
-    const b = item({ code: "06515", ipressCode: "06515", status: StockStatus.SUBSTOCK, stock: 5, cpa: 10, months: 0.5 });
-    const plan = attentionPlan([a, b], new Map(), new Map([["00200", 80]]));
-    expect(plan.rows.map((r) => [r.need, r.proposed])).toEqual([[60, 60], [55, 20]]);
-    expect(plan.products[0]).toMatchObject({ need: 115, warehouseStock: 80, proposed: 80, establishments: 2 });
-    const edits = { "06515|00200": 30 };
-    expect(quantityOf(plan.rows[1], edits)).toBe(30);
-    expect(stockLeft(plan.rows, edits).get("00200")).toBe(-10);
+  it("el reporte de un establecimiento: todos sus esenciales, lo ya atendido y lo sugerido", () => {
+    const a = item({ medCode: "00200", description: "ACIDO FOLICO", status: StockStatus.DESABASTECIDO, cpa: 10 });
+    const b = item({ medCode: "00143", description: "ACICLOVIR", status: StockStatus.SUBSTOCK, stock: 5, cpa: 10, months: 0.5 });
+    const c = item({ medCode: "05335", description: "PARACETAMOL", status: StockStatus.SOBRESTOCK, stock: 500, cpa: 10, months: 50 });
+    const other = item({ code: "06515", ipressCode: "06515", medCode: "00200", status: StockStatus.DESABASTECIDO, cpa: 10 });
+    const attended = attendedSince([{ date: "2026-12-02", destination: "06502F01", product: "00143", quantity: 20, guide: "0001900" }], "2026-12-01");
+    const stock = new Map([["00200", 80], ["00143", 100]]);
+    const plan = attentionPlan([a, b, c, other], attended, stock);
+    const rows = siteReport([a, b, c, other], "06502", attended, stock, plan);
+    expect(rows.map((r) => [r.item.description, r.state, r.attended, r.need, r.suggested])).toEqual([
+      ["ACICLOVIR", "attended", 20, 55, 0],
+      ["ACIDO FOLICO", "pending", 0, 60, 40],
+      ["PARACETAMOL", "ok", 0, 0, 0],
+    ]);
+    expect(rows[0].guides).toEqual(["0001900"]);
   });
 });
 
