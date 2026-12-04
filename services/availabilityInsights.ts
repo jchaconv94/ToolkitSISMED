@@ -84,7 +84,10 @@ export const lotExpiryOf = (item: AvailabilityItem, today: Date): LotRiskRow[] =
 const monthKeyOf = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`;
 
 /** ¿El lote vence hasta el último día de ese mes (`YYYYMM`)? Los ya vencidos también. */
-export const expiresBy = (row: Pick<LotRiskRow, "lot">, month: string): boolean => !!row.lot.expiry && monthKeyOf(row.lot.expiry) <= month;
+export const expiresBy = (row: Pick<LotRiskRow, "lot">, month: string): boolean => expiresByDate(row.lot.expiry, month);
+
+/** ¿Esa fecha cae hasta el último día de ese mes (`YYYYMM`)? Sin fecha, no. */
+export const expiresByDate = (date: Date | null | undefined, month: string): boolean => !!date && monthKeyOf(date) <= month;
 
 export interface LotRiskReport {
   rows: LotRiskRow[];
