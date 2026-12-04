@@ -116,14 +116,28 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
     for (const r of plan?.rows ?? []) { const s = by.get(r.item.ipressCode); if (s) s.pending++; }
     return [...by.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
   }, [items, plan]);
+  // Microred (pedido del usuario del 2026-12-04: «un filtro para poder descargar por microred»):
+  // deja en la lista solo sus establecimientos e «Imprimir todos» imprime solo esos.
+  const [microred, setMicrored] = useState("");
+  const microreds = useMemo(() => {
+    const by = new Map<string, { sites: number; pending: number }>();
+    for (const s of sites) {
+      const e = by.get(s.microred) ?? { sites: 0, pending: 0 };
+      e.sites++;
+      if (s.pending) e.pending++;
+      by.set(s.microred, e);
+    }
+    return [...by.entries()].filter(([name]) => name).sort((a, b) => a[0].localeCompare(b[0], "es"));
+  }, [sites]);
+  const listed = useMemo(() => (microred ? sites.filter((s) => s.microred === microred) : sites), [sites, microred]);
   const [site, setSite] = useState<string>("");
   useEffect(() => {
-    if (!sites.length || sites.some((s) => s.code === site)) return;
+    if (!listed.length || listed.some((s) => s.code === site)) return;
     // Por omisión, el que más tiene por atender.
-    setSite([...sites].sort((a, b) => b.pending - a.pending)[0].code);
-  }, [sites, site]);
-  const at = sites.findIndex((s) => s.code === site);
-  const current = at >= 0 ? sites[at] : null;
+    setSite([...listed].sort((a, b) => b.pending - a.pending)[0].code);
+  }, [listed, site]);
+  const at = listed.findIndex((s) => s.code === site);
+  const current = at >= 0 ? listed[at] : null;
 
   const rows = useMemo<SiteRow[]>(() => (plan && attended && stock && site ? siteReport(items, site, attended, stock, plan) : []), [plan, attended, stock, items, site]);
   const [filter, setFilter] = useState<Filter>("ALL");
@@ -149,7 +163,9 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
   const print = async (codes: string[]) => {
     const sections = codes.map(sectionOf).filter((x): x is AttentionPdfSection => !!x);
     if (!sections.length) return;
-    const name = sections.length === 1 ? `Atencion_esenciales_${sections[0].code}_${safeName(sections[0].name)}.pdf` : `Atencion_esenciales_${cut}.pdf`;
+    const name = sections.length === 1
+      ? `Atencion_esenciales_${sections[0].code}_${safeName(sections[0].name)}.pdf`
+      : `Atencion_esenciales_${microred ? `${safeName(microred)}_` : ""}${cut}.pdf`;
     const target = await chooseSaveTarget(name);
     if (!target) return;
     setBusy(true);
@@ -224,19 +240,29 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
           {/* El establecimiento: se busca por código o nombre, y ‹ › para pasar al siguiente. */}
           <div className="flex flex-col gap-2 md:flex-row md:items-center">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <button type="button" aria-label="Establecimiento anterior" disabled={at <= 0} onClick={() => setSite(sites[at - 1].code)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button>
+              <button type="button" aria-label="Establecimiento anterior" disabled={at <= 0} onClick={() => setSite(listed[at - 1].code)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button>
               <CustomSelect
                 size="lg" searchable ariaLabel="Establecimiento" prefix={isDesktop ? "Establecimiento" : undefined} containerClassName="min-w-0 flex-1" menuMinWidth={360}
                 value={site} onChange={(v) => { setSite(String(v)); setFilter("ALL"); }}
-                options={sites.map((s) => ({ value: s.code, label: `${s.code} · ${s.name}`, hint: s.microred, count: s.pending }))}
+                options={listed.map((s) => ({ value: s.code, label: `${s.code} · ${s.name}`, hint: s.microred, count: s.pending }))}
               />
-              <button type="button" aria-label="Establecimiento siguiente" disabled={at >= sites.length - 1} onClick={() => setSite(sites[at + 1].code)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button>
+              <button type="button" aria-label="Establecimiento siguiente" disabled={at >= listed.length - 1} onClick={() => setSite(listed[at + 1].code)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button>
             </div>
+            {microreds.length > 1 && (
+              <CustomSelect
+                size="lg" ariaLabel="Microred" prefix="Microred" containerClassName="md:w-64" menuMinWidth={300}
+                value={microred} onChange={(v) => { setMicrored(String(v)); setFilter("ALL"); }}
+                options={[
+                  { value: "", label: "Todas", count: sites.length },
+                  ...microreds.map(([name, e]) => ({ value: name, label: name, hint: `${e.pending} con productos por atender`, count: e.sites })),
+                ]}
+              />
+            )}
             <div className="flex gap-2">
               <button type="button" onClick={() => void print([site])} disabled={busy || !counts.pending} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-teal-600 px-4 text-[13px] font-bold text-white hover:bg-teal-700 disabled:opacity-50 md:flex-none">
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}Imprimir
               </button>
-              <button type="button" onClick={() => void print(sites.map((s) => s.code))} disabled={busy || !plan.rows.length} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-[13px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 md:flex-none">
+              <button type="button" onClick={() => void print(listed.map((s) => s.code))} disabled={busy || !listed.some((s) => s.pending)} title={microred ? `Los establecimientos de la microred ${microred}` : "Todos los establecimientos"} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-[13px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 md:flex-none">
                 <FileDown className="h-4 w-4 text-teal-700" />Imprimir todos
               </button>
             </div>

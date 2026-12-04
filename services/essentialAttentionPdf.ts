@@ -65,6 +65,11 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
   const width = doc.internal.pageSize.getWidth();
   const height = doc.internal.pageSize.getHeight();
   const m = input.months.length;
+  // La situación en una sola línea (pedido del usuario del 2026-12-04: «Desabastecido» se partía en
+  // dos): el ancho de la columna sale del texto más largo, en negrita y al tamaño de la tabla.
+  doc.setFont(font, "bold");
+  doc.setFontSize(6.8);
+  const statusWidth = Math.ceil(Math.max(...Object.values(STATUS_LABEL).map((l) => doc.getTextWidth(String(l)))) + 2 * 1.1 + 1);
   input.sections.forEach((section, index) => {
     if (index) doc.addPage();
     const firstPage = doc.getNumberOfPages();
@@ -115,7 +120,7 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
         [3 + m]: { halign: "center", cellWidth: 10, fillColor: STOCK_FILL, fontStyle: "bold" },
         [4 + m]: { halign: "center", cellWidth: 10 },
         [5 + m]: { halign: "center", cellWidth: 10 },
-        [6 + m]: { halign: "left", cellWidth: 17, fontStyle: "bold" },
+        [6 + m]: { halign: "left", cellWidth: statusWidth, fontStyle: "bold", overflow: "visible" },
         [7 + m]: { halign: "center", cellWidth: 13 },
         [8 + m]: { halign: "center", cellWidth: 13 },
         [9 + m]: { halign: "center", cellWidth: 12, fontStyle: "bold" },
