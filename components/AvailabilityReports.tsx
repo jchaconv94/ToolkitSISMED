@@ -14,7 +14,7 @@ import {
   DME_LEVEL_LABEL, averageConsumption, type AvailabilityItem, type AvailabilityReport, type StatusCounts, type EstablishmentSummary, type LevelThresholds, type MicroredSummary, type WarehouseItem,
 } from "../services/availabilityReport";
 import {
-  isStill, PEAK_MIN_MONTHS, expiresBy, expiryMonthOptions,
+  isStill, PEAK_MIN_MONTHS, expiresBy, expiryMonthOptions, lotExpiryOf,
   EXPIRY_BUCKETS, EXPIRY_BUCKET_LABEL, isSeparateSite, pharmacyKind, XYZ_LABEL, abcXyzReport, consumptionReport, lotRiskOf, lotRiskReport, overstockAtRisk, overstockReport, planUsage, productGapReport, redistributionPlan, siteGapReport, warehouseReport,
   type AbcProduct, type ClassifiedItem, type LotRiskRow, type OverstockRow, type PeakRow, type PlanRow, type PlanSource, type ProductGap, type SiteGapRow, type WarehouseRow,
 } from "../services/availabilityInsights";
@@ -1674,7 +1674,13 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   const timeBucket = (b: Bucket) => b !== "ALL" && b !== "NOUSE" && b !== "STILL";
   const setBucket = (b: Bucket) => { setBucketState(b); if (timeBucket(b)) setUntilState(null); };
   const setUntil = (m: string | null) => { setUntilState(m); if (m && timeBucket(bucket)) setBucketState("ALL"); };
-  const untilOptions = useMemo(() => expiryMonthOptions(risk.rows, ctx.asOf), [risk, ctx.asOf]);
+  // Con un mes elegido la tabla lista todos los lotes que vencen hasta ese mes, también los que se
+  // alcanzan a usar (0 en riesgo); los gráficos siguen siendo del valor en riesgo.
+  const allLots = useMemo(
+    () => ctx.byPharmacy(ctx.report.items).flatMap((it) => lotExpiryOf(it, ctx.asOf)).sort((a, b) => b.value - a.value || a.monthsToExpiry - b.monthsToExpiry),
+    [ctx.byPharmacy, ctx.report.items, ctx.asOf],
+  );
+  const untilOptions = useMemo(() => expiryMonthOptions(allLots, ctx.asOf), [allLots, ctx.asOf]);
   // Establecimiento elegido en el gráfico de la derecha: filtra la tabla y las columnas.
   const [est, setEst] = useState<string | null>(null);
   const inBucket = (r: LotRiskRow) => (!until || expiresBy(r, until)) && (bucket === "ALL" || (bucket === "URGENT" ? r.bucket !== "LATER" : bucket === "NOUSE" ? r.item.cpa <= 0 : bucket === "STILL" ? isStill(r.item) : r.bucket === bucket));
@@ -1703,7 +1709,7 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
     }
     return out;
   }, [risk, est, until]);
-  const rows = risk.rows.filter((r) => inBucket(r) && (!est || r.item.ipressCode === est));
+  const rows = (until ? allLots : risk.rows).filter((r) => inBucket(r) && (!est || r.item.ipressCode === est));
   const estName = est ? byEst.find(([code]) => code === est)?.[1].name ?? est : "";
   const bucketTitle: Record<string, string> = { URGENT: "próximos 12 meses", ALL: until ? `vencen hasta ${monthFull(until)}` : "todos los lotes", NOUSE: "productos sin consumo", STILL: "sin ningún movimiento", ...EXPIRY_BUCKET_LABEL };
   const bucketColor: Record<string, string> = { EXPIRED: "#7f1d1d", M3: "#dc2626", M6: "#f97316", M12: "#f59e0b", LATER: "#94a3b8" };
@@ -1715,7 +1721,7 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
     { key: "balance", label: "Saldo", align: "right", sort: (r) => r.lot.balance, firstDir: "desc", render: (r) => <span className="font-mono">{formatNumber(r.lot.balance)}</span> },
     { key: "cpa", label: "CPA", align: "right", sort: (r) => r.item.cpa, render: (r) => <span className="font-mono">{dec(r.item.cpa)}{r.item.dispensedCpa !== undefined && <span className="block font-sans text-[11px] text-slate-400" title={`Solo dispensado: ${dec(r.item.dispensedCpa)}`}>con entregas a puestos</span>}</span> },
     { key: "usable", label: "Por consumir", align: "right", render: (r) => <span className="font-mono text-slate-500">{formatNumber(r.usable)}</span> },
-    { key: "atRisk", label: "En riesgo", align: "right", sort: (r) => r.atRisk, firstDir: "desc", render: (r) => <span className="font-mono font-bold text-red-700">{formatNumber(r.atRisk)}</span> },
+    { key: "atRisk", label: "En riesgo", align: "right", sort: (r) => r.atRisk, firstDir: "desc", render: (r) => <span className={`font-mono font-bold ${r.atRisk > 0 ? "text-red-700" : "text-slate-400"}`}>{formatNumber(r.atRisk)}</span> },
     { key: "value", label: "Valor", align: "right", sort: (r) => r.value, firstDir: "desc", render: (r) => <span className="font-mono font-bold text-slate-900">{money(r.value)}</span> },
   ];
   return (
@@ -1742,22 +1748,23 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
       </div>
       <ReportTable
         anchorRef={anchor}
-        title={est ? `Lotes en riesgo · ${estName}` : "Lotes en riesgo"}
+        title={`${until ? `Lotes que vencen hasta ${monthFull(until)}` : "Lotes en riesgo"}${est ? ` · ${estName}` : ""}`}
         info={INFO.expiry}
         rows={rows}
         columns={columns}
-        excel={{ name: "Vencimientos", title: until ? `Lotes en riesgo de vencer sin usarse · vencen hasta ${monthFull(until)}` : "Lotes en riesgo de vencer sin usarse", subtitle: ctx.reportTitle, columns: [
+        excel={{ name: "Vencimientos", title: until ? `Lotes que vencen hasta ${monthFull(until)}` : "Lotes en riesgo de vencer sin usarse", subtitle: ctx.reportTitle, columns: [
           ...xSite(ctx, (r: LotRiskRow) => r.item), ...xProduct((r: LotRiskRow) => r.item), { header: "Lote", width: 14, value: (r) => r.lot.lot },
           { header: "Vence", width: 12, fmt: "date", value: (r) => r.lot.expiry ?? "" }, { header: "Meses al vencimiento", width: 12, fmt: "dec1", value: (r) => r.monthsToExpiry },
           { header: "Saldo", width: 10, fmt: "int", value: (r) => r.lot.balance }, { header: "CPA", width: 9, fmt: "dec1", value: (r) => r.item.cpa }, { header: "Por consumir", width: 11, fmt: "int", value: (r) => r.usable },
           { header: "En riesgo", width: 10, fmt: "int", value: (r) => r.atRisk }, { header: "Precio", width: 10, fmt: "money", value: (r) => r.item.price || 0 }, { header: "Valor en riesgo", width: 13, fmt: "money", value: (r) => r.value },
+          ...(until ? [{ header: "Valor del lote", width: 13, fmt: "money" as const, value: (r: LotRiskRow) => r.lot.balance * (r.item.price || 0) }] : []),
         ] }}
         rowKey={(r) => `${r.item.code}|${r.item.medCode}|${r.lot.lot}|${r.lot.expiry?.getTime()}`}
         itemLabel="lotes"
         searchOf={(r) => `${r.item.medCode} ${r.item.description} ${whereOf(r.item)} ${r.lot.lot}`}
         placeholder="Buscar producto, lote o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
-        toolbar={<><Pills value={bucket} onChange={setBucket} options={[{ value: "URGENT", label: "Próximos 12 meses" }, ...EXPIRY_BUCKETS.map((b) => ({ value: b, label: EXPIRY_BUCKET_LABEL[b], count: risk.byBucket[b].lots })), { value: "NOUSE", label: "Sin consumo" }, ...(ctx.hasOutflows ? [{ value: "STILL" as const, label: "Sin ningún movimiento", count: risk.stillLots }] : []), { value: "ALL", label: "Todos" }]} /><CustomSelect
+        toolbar={<><Pills value={bucket} onChange={setBucket} options={[{ value: "URGENT", label: "Próximos 12 meses" }, ...EXPIRY_BUCKETS.map((b) => ({ value: b, label: EXPIRY_BUCKET_LABEL[b], count: until ? undefined : risk.byBucket[b].lots })), { value: "NOUSE", label: "Sin consumo" }, ...(ctx.hasOutflows ? [{ value: "STILL" as const, label: "Sin ningún movimiento", count: until ? undefined : risk.stillLots }] : []), { value: "ALL", label: "Todos" }]} /><CustomSelect
           size="md" prefix="Vence hasta" ariaLabel="Vence hasta" containerClassName="w-full md:w-60 shrink-0" menuMinWidth={240} searchable
           value={until ?? ""} onChange={(v) => { setUntil(v || null); toTable(); }}
           options={[{ value: "", label: "Cualquier fecha" }, ...untilOptions.map((m) => ({ value: m, label: monthFull(m) }))]}
@@ -1768,7 +1775,7 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
             <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-slate-600">
               <span>Lote <b className="font-mono">{r.lot.lot}</b></span>
               <span>Vence <b>{dateText(r.lot.expiry)}</b></span>
-              <span className="font-bold text-red-700">{formatNumber(r.atRisk)} en riesgo · {money(r.value)}</span>
+              {r.atRisk > 0 ? <span className="font-bold text-red-700">{formatNumber(r.atRisk)} en riesgo · {money(r.value)}</span> : <span className="font-semibold text-slate-500">Se usa antes de vencer · Stock {formatNumber(r.lot.balance)}</span>}
             </div>
           </>
         )}
