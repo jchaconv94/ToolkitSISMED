@@ -28,6 +28,8 @@ export interface AttentionPdfInput {
   attendedFrom: string;
   /** Almacén del que salen las guías y el stock («030S05 · Almacén Bellavista»). */
   warehouse: string;
+  /** Nombre corto de cada mes de consumo («Dic25»), en el orden de `item.consumption`. */
+  months: string[];
   generatedAt: Date;
 }
 
@@ -39,10 +41,14 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const when = (d: Date) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF> => {
-  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  // Horizontal: los 12 meses de consumo van en la hoja, como en el libro (pedido del usuario del
+  // 2026-12-04: «con eso trabajamos para saber qué mes ha consumido»).
+  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
   const font = await ensurePdfUnicodeFont(doc);
   doc.setProperties({ title: "Atención de medicamentos esenciales", subject: input.sections.map((s) => `[${s.code}] ${s.name}`).join(", ") });
   const width = doc.internal.pageSize.getWidth();
+  const height = doc.internal.pageSize.getHeight();
+  const m = input.months.length;
   input.sections.forEach((section, index) => {
     if (index) doc.addPage();
     const firstPage = doc.getNumberOfPages();
@@ -63,33 +69,39 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
     lines.forEach((l, i) => doc.text(l, 14, 29 + i * 4.3));
     runAutoTable(doc, {
       startY: 29 + lines.length * 4.3 + 2,
-      margin: { left: 14, right: 14, bottom: 16 },
-      head: [["N°", "Código", "Producto", "Stock", "CPA", "Meses", "Situación", "Atender"]],
+      margin: { left: 10, right: 10, bottom: 14 },
+      head: [["N°", "Código", "Producto", ...input.months, "Stock", "CPA", "Meses", "Situación", "Necesita 6 meses", "Stock almacén", "Atender"]],
       body: section.rows.map(({ row, quantity }, i) => [
         i + 1,
         row.item.medCode,
         row.item.description,
+        ...input.months.map((_, k) => formatNumber(row.item.consumption[k] ?? 0)),
         formatNumber(row.item.stock),
         dec(row.item.cpa),
         dec(row.item.months),
         STATUS_LABEL[row.item.status] ?? row.item.status,
+        formatNumber(row.need),
+        formatNumber(row.warehouseStock),
         formatNumber(quantity),
       ]),
-      foot: [["", "", `${section.rows.length} productos`, "", "", "", "", ""]],
+      foot: [["", "", `${section.rows.length} productos`, ...input.months.map(() => ""), "", "", "", "", "", "", ""]],
       showFoot: "lastPage",
       theme: "grid",
-      styles: { font, fontSize: 8, cellPadding: 1.6, lineColor: [203, 213, 225], lineWidth: 0.1, textColor: [15, 23, 42], valign: "middle" },
-      headStyles: { fillColor: [15, 118, 110], textColor: 255, fontStyle: "bold", halign: "center" },
+      styles: { font, fontSize: 6.8, cellPadding: 1.1, lineColor: [203, 213, 225], lineWidth: 0.1, textColor: [15, 23, 42], valign: "middle" },
+      headStyles: { fillColor: [15, 118, 110], textColor: 255, fontStyle: "bold", halign: "center", valign: "middle", fontSize: 6.2, cellPadding: 0.8 },
       footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: "bold" },
       columnStyles: {
-        0: { halign: "center", cellWidth: 8 },
-        1: { halign: "center", cellWidth: 14 },
+        0: { halign: "center", cellWidth: 6 },
+        1: { halign: "center", cellWidth: 11 },
         2: { cellWidth: "auto" },
-        3: { halign: "right", cellWidth: 15 },
-        4: { halign: "right", cellWidth: 14 },
-        5: { halign: "right", cellWidth: 13 },
-        6: { halign: "center", cellWidth: 24 },
-        7: { halign: "right", cellWidth: 17, fontStyle: "bold" },
+        ...Object.fromEntries(input.months.map((_, k) => [3 + k, { halign: "right", cellWidth: 9.6 }])),
+        [3 + m]: { halign: "right", cellWidth: 10 },
+        [4 + m]: { halign: "right", cellWidth: 10 },
+        [5 + m]: { halign: "right", cellWidth: 10 },
+        [6 + m]: { halign: "center", cellWidth: 17 },
+        [7 + m]: { halign: "right", cellWidth: 13 },
+        [8 + m]: { halign: "right", cellWidth: 13 },
+        [9 + m]: { halign: "right", cellWidth: 12, fontStyle: "bold" },
       },
     });
     const lastPage = doc.getNumberOfPages();
@@ -98,8 +110,8 @@ export const buildAttentionPdf = async (input: AttentionPdfInput): Promise<jsPDF
       doc.setFont(font, "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
-      doc.text(`ToolKit SISMED · generado el ${when(input.generatedAt)}`, 14, 290);
-      doc.text(`Página ${p - firstPage + 1} de ${lastPage - firstPage + 1}`, width - 14, 290, { align: "right" });
+      doc.text(`ToolKit SISMED · generado el ${when(input.generatedAt)}`, 14, height - 7);
+      doc.text(`Página ${p - firstPage + 1} de ${lastPage - firstPage + 1}`, width - 14, height - 7, { align: "right" });
     }
   });
   return doc;

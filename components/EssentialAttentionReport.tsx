@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ChevronLeft, ChevronRight, Download, FileDown, FolderOpen, Loader2, PackageCheck, RefreshCw, Store, Upload, Warehouse } from "lucide-react";
 import { StockStatus } from "../types";
 import type { AvailabilityItem } from "../services/availabilityReport";
-import { monthFull } from "../services/availabilityExport";
+import { monthFull, monthLabel } from "../services/availabilityExport";
 import { formatNumber } from "../services/numberFormat";
 import {
   attendedSince, attentionKey, attentionPlan, dayAfterCut, quantityOf, stockLeft,
@@ -19,7 +19,7 @@ import { chooseSaveTarget } from "../services/saveFile";
 import { EmptyState, KpiCard, KpiStrip, filterInputClass } from "./ui/kit";
 import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
 import { useIsDesktop } from "./ui/useIsDesktop";
-import { ProductCell, ReportTable, StatusPill, dec, downloadTableExcel, money, type Column, type ReportContext } from "./AvailabilityReports";
+import { ProductCell, ReportTable, StatusPill, dec, downloadTableExcel, money, monthShort, type Column, type ReportContext } from "./AvailabilityReports";
 
 /**
  * Atención de medicamentos esenciales (2026-12-04, pedido del usuario: reemplaza su libro
@@ -165,7 +165,7 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
     if (!target) return;
     setBusy(true);
     try {
-      const doc = await buildAttentionPdf({ sections, unit: ctx.reportTitle.split(" · ")[0], cutLabel: monthFull(cut), attendedFrom: iso(from), warehouse: warehouseName, generatedAt: new Date() });
+      const doc = await buildAttentionPdf({ sections, unit: ctx.reportTitle.split(" · ")[0], cutLabel: monthFull(cut), attendedFrom: iso(from), warehouse: warehouseName, generatedAt: new Date(), months: ctx.months.map(monthShort) });
       await target.write(doc.output("blob"));
     } finally {
       setBusy(false);
@@ -182,6 +182,7 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
       { header: "Microred", width: 22, align: "left", value: (r: AttentionRow) => r.item.microred },
       { header: "Código SISMED", width: 11, value: (r: AttentionRow) => r.item.medCode },
       { header: "Producto", width: 48, align: "left", value: (r: AttentionRow) => r.item.description },
+      ...ctx.months.map((m, k) => ({ header: monthLabel(m), width: 9, fmt: "int" as const, value: (r: AttentionRow) => r.item.consumption[k] ?? 0 })),
       { header: "Stock", width: 10, fmt: "int", value: (r: AttentionRow) => r.item.stock },
       { header: "CPA", width: 9, fmt: "dec1", value: (r: AttentionRow) => r.item.cpa },
       { header: "Meses", width: 9, fmt: "dec1", value: (r: AttentionRow) => (Number.isFinite(r.item.months) ? r.item.months : "") },
@@ -299,7 +300,7 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
       {site && (
         <ResponsiveDialog
           open
-          size="2xl"
+          size="3xl"
           onClose={() => setOpen(null)}
           title={site.name}
           subtitle={`${site.code} · ${site.microred} · ${formatNumber(site.rows.length)} productos · ${money(site.value)}`}
@@ -317,7 +318,7 @@ export const EssentialAttentionReport: React.FC<{ ctx: ReportContext; items: Ava
             </>
           }
         >
-          <AttentionLines rows={site.rows} edits={edits} left={left} isDesktop={isDesktop} onChange={(r, q) => setEdits((e) => ({ ...e, [attentionKey(r)]: q }))} />
+          <AttentionLines rows={site.rows} months={ctx.months} edits={edits} left={left} isDesktop={isDesktop} onChange={(r, q) => setEdits((e) => ({ ...e, [attentionKey(r)]: q }))} />
         </ResponsiveDialog>
       )}
     </div>
@@ -329,13 +330,18 @@ const statusText = (s: StockStatus) => ({ [StockStatus.DESABASTECIDO]: "Desabast
 /** Los productos de un establecimiento, con la cantidad a atender editable y lo que le queda al almacén. */
 const AttentionLines: React.FC<{
   rows: AttentionRow[];
+  /** Meses de consumo (`AAAAMM`), en el orden de `item.consumption`. */
+  months: string[];
   edits: AttentionEdits;
   left: Map<string, number>;
   isDesktop: boolean;
   onChange: (row: AttentionRow, quantity: number) => void;
-}> = ({ rows, edits, left, isDesktop, onChange }) => {
+}> = ({ rows, months, edits, left, isDesktop, onChange }) => {
+  // Los 12 meses de consumo, como en el libro (pedido del usuario del 2026-12-04): un mes sin
+  // consumo va en gris, para ver de un vistazo qué meses no consumió.
+  const monthCell = (v: number) => <span className={`font-mono ${v ? "text-slate-800" : "text-slate-300"}`}>{formatNumber(v)}</span>;
   const input = (r: AttentionRow) => (
-    <span className="ml-auto block w-24">
+    <span className="ml-auto block w-[4.5rem]">
     <input
       aria-label={`Atender ${r.item.description}`}
       inputMode="numeric"
@@ -355,6 +361,9 @@ const AttentionLines: React.FC<{
         {rows.map((r) => (
           <div key={attentionKey(r)} className="rounded-xl border border-slate-200 p-3">
             <ProductCell code={r.item.medCode} description={r.item.description} />
+            <div className="mt-2 grid grid-cols-6 gap-x-2 gap-y-1 rounded-lg bg-slate-50 p-2 text-center text-[11px]">
+              {months.map((m, k) => <span key={m}><span className="block text-[10px] font-bold uppercase text-slate-400">{monthShort(m)}</span>{monthCell(r.item.consumption[k] ?? 0)}</span>)}
+            </div>
             <p className="mt-1.5 text-[12px] text-slate-600">Stock {formatNumber(r.item.stock)} · CPA {dec(r.item.cpa)} · {dec(r.item.months)} meses · necesita {formatNumber(r.need)}</p>
             <div className="mt-2 flex items-center justify-between gap-3">
               <span className="text-[12px] text-slate-500">Almacén: queda {leftOf(r)}</span>
@@ -366,35 +375,40 @@ const AttentionLines: React.FC<{
     );
   }
   return (
-    <table className="w-full text-[13px]">
+    <div className="scrollbar-x overflow-x-auto">
+    <table className="w-full min-w-[1080px] text-[12.5px]">
       <thead>
         <tr className="border-b border-slate-200 text-[10.5px] font-black uppercase tracking-wider text-slate-500">
-          <th className="px-2 py-2 text-left">Producto</th>
-          <th className="px-2 py-2 text-center">Stock</th>
-          <th className="px-2 py-2 text-center">CPA</th>
-          <th className="px-2 py-2 text-center">Meses</th>
-          <th className="px-2 py-2 text-center">Situación</th>
-          <th className="px-2 py-2 text-center">Necesita (6 meses)</th>
-          <th className="px-2 py-2 text-center">Stock almacén</th>
-          <th className="px-2 py-2 text-center">Queda en almacén</th>
-          <th className="px-2 py-2 text-right">Atender</th>
+          <th className="px-1.5 py-2 text-left">Producto</th>
+          {months.map((m) => <th key={m} className="px-0.5 py-2 text-center">{monthShort(m)}</th>)}
+          <th className="px-1.5 py-2 text-center">Stock</th>
+          <th className="px-1.5 py-2 text-center">CPA</th>
+          <th className="px-1.5 py-2 text-center">Meses</th>
+          <th className="px-1.5 py-2 text-center">Situación</th>
+          <th className="px-1.5 py-2 text-center">Necesita 6 meses</th>
+          <th className="px-1.5 py-2 text-center">Stock almacén</th>
+          <th className="px-1.5 py-2 text-right">Atender</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-slate-100">
         {rows.map((r) => (
           <tr key={attentionKey(r)}>
-            <td className="px-2 py-2"><ProductCell code={r.item.medCode} description={r.item.description} /></td>
-            <td className="px-2 py-2 text-center font-mono">{formatNumber(r.item.stock)}</td>
-            <td className="px-2 py-2 text-center font-mono">{dec(r.item.cpa)}</td>
-            <td className="px-2 py-2 text-center font-mono">{dec(r.item.months)}</td>
-            <td className="px-2 py-2 text-center"><StatusPill status={r.item.status} /></td>
-            <td className="px-2 py-2 text-center font-mono font-bold">{formatNumber(r.need)}</td>
-            <td className="px-2 py-2 text-center font-mono text-slate-600">{formatNumber(r.warehouseStock)}</td>
-            <td className="px-2 py-2 text-center">{leftOf(r)}</td>
-            <td className="px-2 py-2 text-right">{input(r)}</td>
+            <td className="min-w-[10rem] px-1.5 py-2"><ProductCell code={r.item.medCode} description={r.item.description} /></td>
+            {months.map((m, k) => <td key={m} className="px-0.5 py-2 text-center text-[12px]">{monthCell(r.item.consumption[k] ?? 0)}</td>)}
+            <td className="px-1.5 py-2 text-center font-mono">{formatNumber(r.item.stock)}</td>
+            <td className="px-1.5 py-2 text-center font-mono">{dec(r.item.cpa)}</td>
+            <td className="px-1.5 py-2 text-center font-mono">{dec(r.item.months)}</td>
+            <td className="px-1.5 py-2 text-center"><StatusPill status={r.item.status} /></td>
+            <td className="px-1.5 py-2 text-center font-mono font-bold">{formatNumber(r.need)}</td>
+            <td className="px-1.5 py-2 text-center">
+              <span className="block font-mono text-slate-700">{formatNumber(r.warehouseStock)}</span>
+              <span className="block whitespace-nowrap text-[11px] text-slate-400">queda {leftOf(r)}</span>
+            </td>
+            <td className="px-1.5 py-2 text-right">{input(r)}</td>
           </tr>
         ))}
       </tbody>
     </table>
+    </div>
   );
 };
