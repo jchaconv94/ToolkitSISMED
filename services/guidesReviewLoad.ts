@@ -1,5 +1,5 @@
 import { DbfError, dbfField, openDbf } from "./dbfFile";
-import { detailSummary, movementSummary, readCatalog, readConcepts, readIci, readPlaces, readProducts, readStock, readWarehouse, type IciData, type IciProduct, type Place, type StockLot, type WarehouseData } from "./guidesReview";
+import { detailSummary, movementSummary, readCatalog, readConcepts, readIci, readPlaces, readProducts, readStock, readWarehouse, readWarehouseStock, type IciData, type IciProduct, type Place, type StockLot, type WarehouseData } from "./guidesReview";
 import { formatNumber } from "./numberFormat";
 import type { SourceFiles, SourceKind } from "./guidesReviewSources";
 
@@ -13,6 +13,11 @@ export interface WarehouseSource {
   catalog?: Map<string, IciProduct>;
   /** Nombre de cada concepto de movimiento (`MTIPOCONP`), para el Excel (falta en lo leído antes del 2026-12-01). */
   concepts?: Map<string, string>;
+  /**
+   * Stock actual del almacén por producto (`MSTKALMDE`), para la atención de esenciales de
+   * Disponibilidad. Falta si la carpeta no lo trae o en lo leído antes del 2026-12-04.
+   */
+  stock?: Map<string, number>;
 }
 
 export interface IciSource {
@@ -89,6 +94,8 @@ export const loadSourceData = async ({ kind, files }: SourceRequest): Promise<So
     const [tmovim, tmovimdet, malmacen, mproducto] = await Promise.all(["TMOVIM.DBF", "TMOVIMDET.DBF", "MALMACEN.DBF", "MPRODUCTO.DBF"].map((n) => table(files, n)));
     // MTIPOCONP es opcional: sin él, el concepto de cada guía va con el nombre que se conoce o solo con su código.
     const mtipoconp = await table(files, "MTIPOCONP.DBF").catch(() => null);
+    // MSTKALMDE (el stock por lote) es opcional: solo lo usa la atención de esenciales.
+    const mstkalmde = await table(files, "MSTKALMDE.DBF").catch(() => null);
     if (!tmovim || !tmovimdet) throw new Error("Faltan TMOVIM.DBF y TMOVIMDET.DBF del SISMED del almacén.");
     const warehouse = readWarehouse(tmovim, tmovimdet);
     if (!warehouse.lines.length) {
@@ -103,6 +110,7 @@ export const loadSourceData = async ({ kind, files }: SourceRequest): Promise<So
       products: mproducto ? readProducts(mproducto) : new Map(),
       catalog: mproducto ? readCatalog(mproducto) : new Map(),
       concepts: mtipoconp ? readConcepts(mtipoconp) : new Map(),
+      ...(mstkalmde ? { stock: readWarehouseStock(mstkalmde) } : {}),
     };
   }
   const [tformdet, mproducto] = await Promise.all(["TFORMDET.DBF", "MPRODUCTO.DBF"].map((n) => table(files, n)));

@@ -85,7 +85,7 @@ export interface PlanEdit {
 }
 export type PlanEdits = Record<string, PlanEdit>;
 
-export type ReportTab = "summary" | "establishments" | "gaps" | "expiry" | "consumption" | "abc" | "overstock" | "redistribution" | "warehouse";
+export type ReportTab = "summary" | "establishments" | "gaps" | "expiry" | "consumption" | "abc" | "overstock" | "redistribution" | "warehouse" | "attention";
 
 const DEFAULT_PAGE_SIZE = 25;
 export const MONTH_SHORT = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"];
@@ -113,7 +113,7 @@ export const pctText = (pct: number) => `${pct.toFixed(1).replace(".", ",")} %`;
 export const money = (v: number) => `S/ ${formatNumber(Math.round(v))}`;
 /** Soles en corto para etiquetas de gráficos: S/ 398 mil, S/ 1,2 M. */
 export const moneyShort = (v: number) => (Math.abs(v) >= 1e6 ? `S/ ${formatNumber(v / 1e6, 1)} M` : Math.abs(v) >= 1e5 ? `S/ ${formatNumber(v / 1e3)} mil` : `S/ ${formatNumber(Math.round(v))}`);
-const dec = (v: number) => (Number.isFinite(v) ? formatOneDecimal(v).replace(".", ",") : "—");
+export const dec = (v: number) => (Number.isFinite(v) ? formatOneDecimal(v).replace(".", ",") : "—");
 export const dateText = (d: Date | null) => (d ? `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}` : "—");
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -162,7 +162,7 @@ const xLotSite = <T,>(ctx: ReportContext, get: (r: T) => { item: AvailabilityIte
 /** ¿Es un puesto comunal (o una F02+ sin tipo)? Se evalúa aparte de la F01. */
 const separateOf = (ctx: ReportContext) => (code: string) => isSeparateSite(code, ctx.facilityType(code));
 
-const ProductCell: React.FC<{ code: string; description: string; sub?: string }> = ({ code, description, sub }) => (
+export const ProductCell: React.FC<{ code: string; description: string; sub?: string }> = ({ code, description, sub }) => (
   <span className="flex min-w-0 items-start gap-2">
     <CodeChip code={code} />
     <span className="min-w-0">
@@ -296,7 +296,7 @@ const xCounts = <T,>(get: (r: T) => Pick<StatusCounts, "desabastecido" | "substo
 ];
 
 /** Descarga lo que muestra la tabla (con su búsqueda, filtro y orden) en un Excel de una hoja. */
-const downloadTableExcel = async <T,>(spec: ExcelSpec<T>, rows: T[]) => {
+export const downloadTableExcel = async <T,>(spec: ExcelSpec<T>, rows: T[]) => {
   const wb = buildTableWorkbook([{
     name: spec.name,
     title: spec.title,

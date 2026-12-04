@@ -254,6 +254,23 @@ const byMonthDesc = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
 export const looksLikeWarehouse = (code: string) => /^\d{3}[AS]\d/i.test(code);
 
 /** Guías de salida vigentes del almacén, con su detalle por producto y lote. */
+/**
+ * Stock actual del almacén por producto (`MSTKALMDE.DBF`: el saldo de cada lote, `STKSALDODE`),
+ * sumado como el «Stock General» del Toolkit de escritorio (`stock_report_manager.py`). Para la
+ * atención de esenciales de Disponibilidad (2026-12-04).
+ */
+export const readWarehouseStock = (mstkalmde: DbfTable): Map<string, number> => {
+  const out = new Map<string, number>();
+  const saldo = ["STKSALDODE", "STKSALDO", "STKSAL"].find((n) => dbfField(mstkalmde, n));
+  if (!saldo || !dbfField(mstkalmde, "MEDCOD")) return out;
+  for (const r of dbfRecords(mstkalmde, ["MEDCOD", saldo as "STKSALDODE"])) {
+    const code = text(r.MEDCOD).trim().padStart(5, "0");
+    const qty = num(r[saldo as "STKSALDODE"]);
+    if (code && qty) out.set(code, (out.get(code) ?? 0) + qty);
+  }
+  return out;
+};
+
 export const readWarehouse = (tmovim: DbfTable, tmovimdet: DbfTable): WarehouseData => {
   const headers = new Map<string, { origin: string; destination: string; guide: string; concept: string; date: string; reference: string }>();
   const origins = new Map<string, number>();
