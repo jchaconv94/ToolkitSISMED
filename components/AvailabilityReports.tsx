@@ -14,7 +14,7 @@ import {
   DME_LEVEL_LABEL, averageConsumption, type AvailabilityItem, type AvailabilityReport, type StatusCounts, type EstablishmentSummary, type LevelThresholds, type MicroredSummary, type WarehouseItem,
 } from "../services/availabilityReport";
 import {
-  isStill, PEAK_MIN_MONTHS, expiresBy, lotExpiryOf,
+  isStill, PEAK_MIN_MONTHS, expiresBy, expiresByDate, lotExpiryOf,
   EXPIRY_BUCKETS, EXPIRY_BUCKET_LABEL, isSeparateSite, pharmacyKind, XYZ_LABEL, abcXyzReport, consumptionReport, lotRiskOf, lotRiskReport, overstockAtRisk, overstockReport, planUsage, productGapReport, redistributionPlan, siteGapReport, warehouseReport,
   type AbcProduct, type ClassifiedItem, type LotRiskRow, type OverstockRow, type PeakRow, type PlanRow, type PlanSource, type ProductGap, type SiteGapRow, type WarehouseRow,
 } from "../services/availabilityInsights";
@@ -586,6 +586,44 @@ export function Pills<V extends string>({ value, options, onChange }: { value: V
     </div>
   );
 }
+
+/**
+ * «Vence hasta» dentro de un `FilterPopover`: el mes de una lista y el año escrito (pedido del
+ * usuario del 2026-12-04: nada de una lista larga de meses). Se monta al abrir el filtro, así
+ * empieza en el mes elegido o en el del corte. `onApply(null)` lo quita.
+ */
+const UntilPicker: React.FC<{ until: string | null; asOf: Date; onApply: (month: string | null) => void }> = ({ until, asOf, onApply }) => {
+  const base = until ?? `${asOf.getFullYear()}${String(asOf.getMonth() + 1).padStart(2, "0")}`;
+  const [month, setMonth] = useState(base.slice(4, 6));
+  const [year, setYear] = useState(base.slice(0, 4));
+  const yearOk = /^\d{4}$/.test(year) && Number(year) >= 2000 && Number(year) <= 2100;
+  const apply = () => { if (yearOk && month) onApply(`${year}${month}`); };
+  return (
+    <>
+      <SheetGroupTitle>Vence hasta</SheetGroupTitle>
+      <div className="flex items-end gap-2">
+        <label className="min-w-0 flex-1">
+          <span className="mb-1 block text-[12px] font-semibold text-slate-500">Mes</span>
+          <CustomSelect size="md" ariaLabel="Mes" value={month} onChange={(v) => setMonth(String(v))} searchable={false} menuMinWidth={160}
+            options={MONTH_FULL_NAMES.map((name, i) => ({ value: String(i + 1).padStart(2, "0"), label: name }))} />
+        </label>
+        <label className="w-24 shrink-0">
+          <span className="mb-1 block text-[12px] font-semibold text-slate-500">Año</span>
+          <input
+            aria-label="Año" inputMode="numeric" maxLength={4} value={year}
+            onChange={(e) => setYear(e.target.value.replace(/\D/g, "").slice(0, 4))}
+            onKeyDown={(e) => { if (e.key === "Enter") apply(); }}
+            className={`${filterInputClass} w-full px-3 text-center font-bold tabular-nums ${year && !yearOk ? "border-red-300" : ""}`}
+          />
+        </label>
+      </div>
+      <div className="mt-3 flex gap-2">
+        {until && <button type="button" onClick={() => onApply(null)} className="h-10 flex-1 rounded-xl border border-slate-200 bg-white text-[13px] font-bold text-slate-600 hover:bg-slate-50">Quitar</button>}
+        <button type="button" disabled={!yearOk || !month} onClick={apply} className="h-10 flex-1 rounded-xl bg-teal-600 text-[13px] font-bold text-white hover:bg-teal-700 disabled:opacity-50">Aplicar</button>
+      </div>
+    </>
+  );
+};
 
 /* ---------------------------------------------------------------- Explicaciones */
 
@@ -1685,22 +1723,10 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   // Un solo botón de filtros con el plazo y «Vence hasta» (mes de una lista y año escrito; pedido
   // del usuario del 2026-12-04: nada de una lista larga de meses).
   const [filterOpen, setFilterOpen] = useState(false);
-  const [pickMonth, setPickMonth] = useState("");
-  const [pickYear, setPickYear] = useState("");
-  const openFilter = (open: boolean) => {
-    if (open) {
-      const base = until ?? `${ctx.asOf.getFullYear()}${String(ctx.asOf.getMonth() + 1).padStart(2, "0")}`;
-      setPickMonth(base.slice(4, 6));
-      setPickYear(base.slice(0, 4));
-    }
-    setFilterOpen(open);
-  };
-  const yearOk = /^\d{4}$/.test(pickYear) && Number(pickYear) >= 2000 && Number(pickYear) <= 2100;
-  const applyUntil = () => {
-    if (!yearOk || !pickMonth) return;
-    setUntil(`${pickYear}${pickMonth}`);
+  const applyUntil = (m: string | null) => {
+    if (m) setUntil(m); else setUntilState(null);
     setFilterOpen(false);
-    toTable();
+    if (m) toTable();
   };
   // Establecimiento elegido en el gráfico de la derecha: filtra la tabla y las columnas.
   const [est, setEst] = useState<string | null>(null);
@@ -1793,7 +1819,7 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
         placeholder="Buscar producto, lote o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
         toolbar={<><FilterPopover
-          title="Filtros" open={filterOpen} onOpenChange={openFilter} width={460} className="w-full md:w-auto md:min-w-[220px] md:max-w-[340px]"
+          title="Filtros" open={filterOpen} onOpenChange={setFilterOpen} width={460} className="w-full md:w-auto md:min-w-[220px] md:max-w-[340px]"
           label={until ? `Vence hasta ${monthFull(until)}${bucket === "NOUSE" || bucket === "STILL" ? ` · ${bucketOptions.find((o) => o.value === bucket)?.label}` : ""}` : bucketOptions.find((o) => o.value === bucket)?.label}
         >
           <SheetGroupTitle first>Plazo</SheetGroupTitle>
@@ -1802,27 +1828,7 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
               <SheetOption key={o.value} active={bucket === o.value && !(until && o.value === "ALL")} label={o.label} count={until ? undefined : o.count} onClick={() => { setBucket(o.value); if (o.value === "ALL") setUntilState(null); setFilterOpen(false); toTable(); }} />
             ))}
           </div>
-          <SheetGroupTitle>Vence hasta</SheetGroupTitle>
-          <div className="flex items-end gap-2">
-            <label className="min-w-0 flex-1">
-              <span className="mb-1 block text-[12px] font-semibold text-slate-500">Mes</span>
-              <CustomSelect size="md" ariaLabel="Mes" value={pickMonth} onChange={(v) => setPickMonth(String(v))} searchable={false} menuMinWidth={160}
-                options={MONTH_FULL_NAMES.map((name, i) => ({ value: String(i + 1).padStart(2, "0"), label: name }))} />
-            </label>
-            <label className="w-24 shrink-0">
-              <span className="mb-1 block text-[12px] font-semibold text-slate-500">Año</span>
-              <input
-                aria-label="Año" inputMode="numeric" maxLength={4} value={pickYear}
-                onChange={(e) => setPickYear(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                onKeyDown={(e) => { if (e.key === "Enter") applyUntil(); }}
-                className={`${filterInputClass} w-full px-3 text-center font-bold tabular-nums ${pickYear && !yearOk ? "border-red-300" : ""}`}
-              />
-            </label>
-          </div>
-          <div className="mt-3 flex gap-2">
-            {until && <button type="button" onClick={() => { setUntilState(null); setFilterOpen(false); }} className="h-10 flex-1 rounded-xl border border-slate-200 bg-white text-[13px] font-bold text-slate-600 hover:bg-slate-50">Quitar</button>}
-            <button type="button" disabled={!yearOk || !pickMonth} onClick={applyUntil} className="h-10 flex-1 rounded-xl bg-teal-600 text-[13px] font-bold text-white hover:bg-teal-700 disabled:opacity-50">Aplicar</button>
-          </div>
+          <UntilPicker until={until} asOf={ctx.asOf} onApply={applyUntil} />
         </FilterPopover>{est && <button type="button" onClick={() => setEst(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}</>}
         card={(r) => (
           <>
@@ -2119,6 +2125,11 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   // Filtros de la tabla desde los gráficos: un establecimiento y un tramo de meses de stock.
   const [est, setEst] = useState<string | null>(null);
   const [band, setBand] = useState<string | null>(null);
+  // Un solo botón de filtros con los meses de stock y «Vence hasta», como en Vencimientos (pedido
+  // del usuario del 2026-12-04). Un producto entra si algún lote suyo vence hasta ese mes.
+  const [until, setUntil] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const inUntil = (r: OverstockRow) => !until || expiresByDate(r.item.nearestExpiry, until);
   const BANDS = [
     { key: "M12", label: "6 a 12 meses", test: (m: number) => m <= 12, color: "#93c5fd" },
     { key: "M24", label: "12 a 24 meses", test: (m: number) => m > 12 && m <= 24, color: "#60a5fa" },
@@ -2128,13 +2139,14 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   const bandOf = (m: number) => BANDS.find((b) => b.test(m))?.key ?? "MORE";
   const bands = BANDS.map((b) => {
     // Cada gráfico sigue al filtro del otro, así sus cifras coinciden con la tabla.
-    const rs = data.rows.filter((x) => bandOf(x.item.months) === b.key && (!est || x.item.code === est));
+    const rs = data.rows.filter((x) => bandOf(x.item.months) === b.key && (!est || x.item.code === est) && inUntil(x));
     return { ...b, value: rs.reduce((a, x) => a + x.value, 0), count: rs.length };
   });
   const estRows = useMemo(() => {
     const m = new Map<string, { code: string; name: string; microred: string; value: number; items: number }>();
     for (const r of data.rows) {
       if (band && bandOf(r.item.months) !== band) continue;
+      if (!inUntil(r)) continue;
       const e = m.get(r.item.code) || { code: r.item.code, name: r.item.name, microred: r.item.microred, value: 0, items: 0 };
       e.value += r.value; e.items++;
       m.set(r.item.code, e);
@@ -2144,8 +2156,8 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
     // El elegido sigue a la vista aunque con el tramo quede fuera de los 10 primeros.
     const chosen = est ? all.find((e) => e.code === est) : undefined;
     return chosen && !top.includes(chosen) ? [...top, chosen] : top;
-  }, [data, band, est]);
-  const tableRows = data.rows.filter((x) => (!est || x.item.code === est) && (!band || bandOf(x.item.months) === band));
+  }, [data, band, est, until]);
+  const tableRows = data.rows.filter((x) => (!est || x.item.code === est) && (!band || bandOf(x.item.months) === band) && inUntil(x));
   const estName = est ? data.establishments.find((e) => e.code === est)?.name ?? est : "";
   const bandName = band ? BANDS.find((b) => b.key === band)?.label ?? "" : "";
   // Lo mismo que propone el plan de redistribución: el excedente que va a otros establecimientos.
@@ -2173,6 +2185,7 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
       </span>
     ) },
     { key: "excess", label: "Excedente", align: "right", sort: (r) => r.excess, firstDir: "desc", render: (r) => <span className="font-mono font-bold text-blue-700">{formatNumber(r.excess)}</span> },
+    ...(until ? [{ key: "expiry", label: "Vence primero", sort: (r: OverstockRow) => r.item.nearestExpiry?.getTime() ?? null, render: (r: OverstockRow) => <span className="whitespace-nowrap">{dateText(r.item.nearestExpiry)}</span> }] : []),
     { key: "value", label: "Inmovilizado", align: "right", sort: (r) => r.value, firstDir: "desc", render: (r) => <span className="font-mono font-bold text-slate-900">{money(r.value)}</span> },
   ];
   return (
@@ -2199,21 +2212,34 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
       </div>
       <ReportTable
         anchorRef={anchor}
-        title={["Productos con excedente", estName, bandName].filter(Boolean).join(" · ")}
+        title={["Productos con excedente", estName, bandName, until ? `vencen hasta ${monthFull(until)}` : ""].filter(Boolean).join(" · ")}
         info={INFO.overstock(ctx.sobreMin)}
         rows={tableRows}
         columns={columns}
-        excel={{ name: "Sobrestock", title: "Productos con excedente (sobrestock inmovilizado)", subtitle: ctx.reportTitle, columns: [
+        excel={{ name: "Sobrestock", title: until ? `Productos con excedente que vencen hasta ${monthFull(until)}` : "Productos con excedente (sobrestock inmovilizado)", subtitle: ctx.reportTitle, columns: [
           ...xSite(ctx, (r: OverstockRow) => r.item), ...xProduct((r: OverstockRow) => r.item), { header: "Stock", width: 10, fmt: "int", value: (r) => r.item.stock },
           { header: "CPA", width: 9, fmt: "dec1", value: (r) => r.item.cpa }, { header: "Meses", width: 9, fmt: "dec1", value: (r) => xNum(r.item.months) }, { header: `Necesita (${ctx.sobreMin} meses)`, width: 13, fmt: "int", value: (r) => r.needed },
           { header: "Excedente", width: 11, fmt: "int", value: (r) => r.excess }, { header: "Precio", width: 10, fmt: "money", value: (r) => r.item.price || 0 }, { header: "Inmovilizado", width: 13, fmt: "money", value: (r) => r.value },
+          ...(until ? [{ header: "Vence primero", width: 12, fmt: "date" as const, value: (r: OverstockRow) => r.item.nearestExpiry ?? "" }] : []),
         ] }}
         rowKey={(r) => `${r.item.code}|${r.item.medCode}`}
         itemLabel="productos"
         searchOf={(r) => `${r.item.medCode} ${r.item.description} ${r.item.name}`}
         placeholder="Buscar producto o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
-        toolbar={est || band ? <button type="button" onClick={() => { setEst(null); setBand(null); }} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button> : undefined}
+        toolbar={<><FilterPopover
+          title="Filtros" open={filterOpen} onOpenChange={setFilterOpen} width={460} className="w-full md:w-auto md:min-w-[220px] md:max-w-[340px]"
+          label={until ? `Vence hasta ${monthFull(until)}${bandName ? ` · ${bandName}` : ""}` : bandName || "Todos"}
+        >
+          <SheetGroupTitle first>Meses de stock</SheetGroupTitle>
+          <div className="grid grid-cols-1 gap-0.5 md:grid-cols-2">
+            {bands.map((b) => (
+              <SheetOption key={b.key} active={band === b.key} label={b.label} count={b.count} onClick={() => { setBand(b.key); setFilterOpen(false); toTable(); }} />
+            ))}
+            <SheetOption active={!band} label="Todos" onClick={() => { setBand(null); setFilterOpen(false); toTable(); }} />
+          </div>
+          <UntilPicker until={until} asOf={ctx.asOf} onApply={(m) => { setUntil(m); setFilterOpen(false); if (m) toTable(); }} />
+        </FilterPopover>{est && <button type="button" onClick={() => setEst(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}</>}
         card={(r) => (
           <>
             <ProductCell code={r.item.medCode} description={r.item.description} sub={r.item.name} />
