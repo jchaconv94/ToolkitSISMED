@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { StockStatus } from "../types";
 import type { AvailabilityItem } from "./availabilityReport";
 import {
-  abcXyzReport, asSupplier, expiresBy, lotExpiryOf, mergeSameLots, hasOutflows, isStill, lotRiskReport, overstockAtRisk, consumptionReport, isSeparateSite, planUsage, redistributionPlan, siteGapReport, lotRiskOf, pharmacyKind, overstockReport, peakOf, productGapReport, variationOf, warehouseReport, xyzOf,
+  abcXyzReport, asSupplier, expiresBy, lotExpiryOf, lotPlace, hasOutflows, isStill, lotRiskReport, overstockAtRisk, consumptionReport, isSeparateSite, planUsage, redistributionPlan, siteGapReport, lotRiskOf, pharmacyKind, overstockReport, peakOf, productGapReport, variationOf, warehouseReport, xyzOf,
 } from "./availabilityInsights";
 
 const today = new Date(2026, 9, 7);
@@ -39,19 +39,20 @@ describe("riesgo de vencimiento por lote (FEFO)", () => {
     expect(rows.map((r) => [r.lot.lot, r.atRisk])).toEqual([["B", 20]]);
   });
 
-  it("el mismo lote en varias farmacias del hospital es una sola fila, con el mismo riesgo", () => {
-    const d = inMonths(6);
-    const it = item({ cpa: 3.8, lots: [
-      { lot: "220529B", expiry: d, balance: 62, site: "06502F01" },
-      { lot: "220529B", expiry: new Date(d), balance: 9, site: "06502F03" },
-      { lot: "220529B", expiry: new Date(d), balance: 8, site: "06502F04" },
-      { lot: "X", expiry: inMonths(30), balance: 16, site: "06502F01" },
-    ] });
-    const merged = mergeSameLots(it);
-    expect(merged.lots.map((l) => [l.lot, l.balance, l.site])).toEqual([["220529B", 79, "06502F01, 06502F03, 06502F04"], ["X", 16, "06502F01"]]);
-    const sum = (rows: ReturnType<typeof lotRiskOf>) => rows.reduce((a, r) => a + r.atRisk, 0);
-    expect(sum(lotRiskOf(merged, today))).toBe(sum(lotRiskOf(it, today)));
-    expect(mergeSameLots(merged)).toBe(merged);
+  it("dónde está cada lote: farmacia del hospital por su nombre, puesto comunal directo", () => {
+    const names: Record<string, string> = { "06502F01": "Hospital II-E Bellavista", "06502F03": "Farmacia Emergencia", "06563F02": "P.S. Barranca PUESTO" };
+    const base = { nameOf: (c: string) => names[c], isSeparate: (c: string) => c === "06563F02" };
+    const hosp = { ...base, code: "06502", ipressCode: "06502", unitName: "Hospital II-E Bellavista · farmacias F01, F03", establishmentName: "Hospital II-E Bellavista", lots: [{ site: "06502F01" }, { site: "06502F03" }] };
+    expect(lotPlace({ ...hosp, site: "06502F01" })).toBe("Hospital II-E Bellavista · farmacia principal");
+    expect(lotPlace({ ...hosp, site: "06502F03" })).toBe("Farmacia Emergencia");
+    // Un puesto evaluado aparte: su nombre, sin «Establecimiento › F02 …».
+    expect(lotPlace({ ...base, code: "06563F02", ipressCode: "06563", unitName: "P.S. Barranca PUESTO", establishmentName: "P.S. Barranca", lots: [{ site: "06563F02" }], site: "06563F02" })).toBe("P.S. Barranca PUESTO");
+    // El establecimiento entero (Sobrestock) con su puesto: la F01 sin «farmacia principal», el puesto por su nombre.
+    const centro = { ...base, code: "06563", ipressCode: "06563", unitName: "P.S. Barranca", establishmentName: "P.S. Barranca", lots: [{ site: "06563F01" }, { site: "06563F02" }] };
+    expect(lotPlace({ ...centro, site: "06563F01" })).toBe("P.S. Barranca");
+    expect(lotPlace({ ...centro, site: "06563F02" })).toBe("P.S. Barranca PUESTO");
+    // Lotes de una sola farmacia: el establecimiento.
+    expect(lotPlace({ ...hosp, lots: [{ site: "06502F01" }], site: "06502F01" })).toBe("Hospital II-E Bellavista");
   });
 
   it("todos los lotes (para «Vence hasta»): los que se usan a tiempo quedan con 0 en riesgo", () => {

@@ -90,22 +90,36 @@ export const expiresBy = (row: Pick<LotRiskRow, "lot">, month: string): boolean 
 export const expiresByDate = (date: Date | null | undefined, month: string): boolean => !!date && monthKeyOf(date) <= month;
 
 /**
- * El mismo lote (número y vencimiento) repartido en varias farmacias de una misma unidad —la F01
- * y las farmacias de un hospital— en una sola fila, con los saldos sumados (2026-12-04: el
- * usuario veía el lote 220529B del Hospital Bellavista tres veces, 62 + 9 + 8, sin saber por
- * qué). El riesgo no cambia: con el mismo vencimiento, FEFO consume lo mismo junto o separado.
- * Las farmacias quedan en `site`, separadas por coma.
+ * Dónde está un lote, para las listas por lote de Vencimientos y Sobrestock (pedido del usuario del
+ * 2026-12-04: «debe salir por farmacia… especificar en el nombre qué farmacia es… en los puestos
+ * comunales pon directo el nombre del puesto comunal»). Un puesto comunal (o una farmacia
+ * evaluada aparte) va con su nombre directo; una farmacia del hospital, con el suyo; la F01 de un
+ * hospital, con «· farmacia principal» si su nombre es el del establecimiento. Si todos los lotes
+ * son de una sola farmacia, basta el nombre del establecimiento.
  */
-export const mergeSameLots = (item: AvailabilityItem): AvailabilityItem => {
-  const byKey = new Map<string, Lot>();
-  for (const l of item.lots) {
-    const key = `${l.lot}|${l.expiry?.getTime() ?? ""}`;
-    const e = byKey.get(key);
-    if (!e) { byKey.set(key, { ...l }); continue; }
-    e.balance += l.balance;
-    if (l.site && !(e.site ?? "").split(", ").includes(l.site)) e.site = e.site ? `${e.site}, ${l.site}` : l.site;
+export const lotPlace = (args: {
+  /** Código de la unidad: la IPRESS, o la farmacia si se evalúa aparte. */
+  code: string;
+  ipressCode: string;
+  /** Nombre de la unidad (el del puesto, si es un puesto). */
+  unitName: string;
+  establishmentName: string;
+  lots: Array<Pick<Lot, "site">>;
+  site?: string;
+  nameOf: (code: string) => string | undefined;
+  isSeparate: (code: string) => boolean;
+}): string => {
+  const { code, ipressCode, unitName, establishmentName: est, lots, site, nameOf, isSeparate } = args;
+  if (code !== ipressCode) return unitName;
+  const sites = new Set(lots.map((l) => l.site ?? code));
+  if (!site || sites.size <= 1) return est;
+  const name = nameOf(site);
+  if (isSeparate(site)) return name ?? `${est} · ${site.slice(5)}`;
+  if (/F01$/i.test(site)) {
+    const hospital = [...sites].some((x) => x !== site && !isSeparate(x));
+    return name && name !== est ? name : hospital ? `${est} · farmacia principal` : est;
   }
-  return byKey.size === item.lots.length ? item : { ...item, lots: [...byKey.values()] };
+  return name ?? `${est} · ${site.slice(5)}`;
 };
 
 export interface LotRiskReport {

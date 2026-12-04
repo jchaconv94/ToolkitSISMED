@@ -14,7 +14,7 @@ import {
   DME_LEVEL_LABEL, averageConsumption, type AvailabilityItem, type Lot, type AvailabilityReport, type StatusCounts, type EstablishmentSummary, type LevelThresholds, type MicroredSummary, type WarehouseItem,
 } from "../services/availabilityReport";
 import {
-  isStill, PEAK_MIN_MONTHS, expiresBy, expiresByDate, lotExpiryOf, mergeSameLots,
+  isStill, PEAK_MIN_MONTHS, expiresBy, expiresByDate, lotExpiryOf, lotPlace,
   EXPIRY_BUCKETS, EXPIRY_BUCKET_LABEL, isSeparateSite, pharmacyKind, XYZ_LABEL, abcXyzReport, consumptionReport, lotRiskOf, lotRiskReport, overstockAtRisk, overstockReport, planUsage, productGapReport, redistributionPlan, siteGapReport, warehouseReport,
   type AbcProduct, type ClassifiedItem, type LotRiskRow, type OverstockRow, type PeakRow, type PlanRow, type PlanSource, type ProductGap, type SiteGapRow, type WarehouseRow,
 } from "../services/availabilityInsights";
@@ -139,6 +139,25 @@ const siteLabel = (ctx: ReportContext, it: AvailabilityItem) => {
   const parent = (ctx.report.establishments.find((x) => x.code === it.ipressCode) ?? ctx.outside?.establishments.find((x) => x.code === it.ipressCode))?.name;
   return `${parent ?? it.ipressCode} › ${it.code.slice(5)} ${it.name}`;
 };
+
+/** Nombre del establecimiento (IPRESS) de un ítem, también de los de fuera del análisis. */
+const establishmentName = (ctx: ReportContext, it: AvailabilityItem) =>
+  (ctx.report.establishments.find((x) => x.code === it.ipressCode) ?? ctx.outside?.establishments.find((x) => x.code === it.ipressCode))?.name ?? it.name;
+
+/** Dónde está un lote en las listas por lote (regla en `lotPlace`). */
+const lotWhere = (ctx: ReportContext, it: AvailabilityItem, lot: Lot) => lotPlace({
+  code: it.code, ipressCode: it.ipressCode, unitName: it.name, establishmentName: establishmentName(ctx, it), lots: it.lots, site: lot.site,
+  nameOf: (code) => ctx.pharmacy?.establishments.find((x) => x.code === code)?.name, isSeparate: (code) => isSeparateSite(code, ctx.facilityType(code)),
+});
+
+/** Columnas de establecimiento de un Excel por lote: el establecimiento solo, y la farmacia o el puesto aparte. */
+const xLotSite = <T,>(ctx: ReportContext, get: (r: T) => { item: AvailabilityItem; lot: Lot }): ExcelColumn<T>[] => [
+  { header: "Cód. establecimiento", width: 14, value: (r) => get(r).item.ipressCode },
+  { header: "Establecimiento", width: 34, align: "left", value: (r) => establishmentName(ctx, get(r).item) },
+  { header: "Microred", width: 22, align: "left", value: (r) => get(r).item.microred },
+  { header: "Farmacia o puesto", width: 36, align: "left", value: (r) => lotWhere(ctx, get(r).item, get(r).lot) },
+  { header: "Cód. farmacia", width: 13, value: (r) => get(r).lot.site ?? get(r).item.code },
+];
 
 /** ¿Es un puesto comunal (o una F02+ sin tipo)? Se evalúa aparte de la F01. */
 const separateOf = (ctx: ReportContext) => (code: string) => isSeparateSite(code, ctx.facilityType(code));
@@ -712,7 +731,7 @@ const INFO = {
 
 export const SummaryReport: React.FC<{ ctx: ReportContext; levelCounts: Record<DmeLevel, number>; onLevel: (l: DmeLevel) => void; onMicrored: (m: string) => void }> = ({ ctx, levelCounts, onLevel, onMicrored }) => {
   const { report, levels: lv } = ctx;
-  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(report.items).map(mergeSameLots), ctx.asOf), [ctx.byPharmacy, report.items, ctx.asOf]);
+  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(report.items), ctx.asOf), [ctx.byPharmacy, report.items, ctx.asOf]);
   const over = useMemo(() => overstockReport(report.items, ctx.sobreMin), [report.items, ctx.sobreMin]);
   // Punto D: el dinero del sobrestock que además vence en 12 meses ya está en la otra tarjeta.
   const overlap = useMemo(() => overstockAtRisk(over.rows, risk.rows), [over, risk]);
@@ -1131,7 +1150,7 @@ export const EstablishmentDetail: React.FC<{ ctx: ReportContext; code: string; o
   const siblings = useMemo(() => pharmacyGroups(ctx.pharmacy).get(ipressCode) ?? [], [ctx.pharmacy, ipressCode]);
   const parent = ctx.report.establishments.find((x) => x.code === ipressCode);
   const [status, setStatus] = useState<StockStatus | "ALL" | "RISK">("ALL");
-  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(items).map(mergeSameLots), ctx.asOf), [ctx.byPharmacy, items, ctx.asOf]);
+  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(items), ctx.asOf), [ctx.byPharmacy, items, ctx.asOf]);
   const riskKeys = useMemo(() => new Set(risk.rows.map((r) => r.item.medCode)), [risk]);
   const monthlyValue = useMemo(() => ctx.months.map((_, i) => items.reduce((a, it) => a + (it.consumption[i] || 0) * (it.price || 0), 0)), [items, ctx.months]);
   const avgValue = monthlyValue.filter((v) => v > 0).reduce((a, b) => a + b, 0) / Math.max(1, monthlyValue.filter((v) => v > 0).length);
@@ -1705,8 +1724,7 @@ export const ProductGapDrawer: React.FC<{ ctx: ReportContext; gap: ProductGap | 
 
 export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   const { anchor, toTable } = useTableAnchor();
-  // Un lote repartido en varias farmacias de la misma unidad sale una sola vez, con su saldo sumado.
-  const units = useMemo(() => ctx.byPharmacy(ctx.report.items).map(mergeSameLots), [ctx.byPharmacy, ctx.report.items]);
+  const units = useMemo(() => ctx.byPharmacy(ctx.report.items), [ctx.byPharmacy, ctx.report.items]);
   const risk = useMemo(() => lotRiskReport(units, ctx.asOf), [units, ctx.asOf]);
   type Bucket = "URGENT" | "ALL" | "NOUSE" | "STILL" | (typeof EXPIRY_BUCKETS)[number];
   const [bucket, setBucketState] = useState<Bucket>("URGENT");
@@ -1762,7 +1780,7 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   const estName = est ? byEst.find(([code]) => code === est)?.[1].name ?? est : "";
   const bucketTitle: Record<string, string> = { URGENT: "próximos 12 meses", ALL: until ? `vencen hasta ${monthFull(until)}` : "todos los lotes", NOUSE: "productos sin consumo", STILL: "sin ningún movimiento", ...EXPIRY_BUCKET_LABEL };
   const bucketColor: Record<string, string> = { EXPIRED: "#7f1d1d", M3: "#dc2626", M6: "#f97316", M12: "#f59e0b", LATER: "#94a3b8" };
-  const whereOf = (it: AvailabilityItem) => siteLabel(ctx, it);
+  const whereOf = (r: LotRiskRow) => lotWhere(ctx, r.item, r.lot);
   const bucketOptions: Array<{ value: Bucket; label: string; count?: number }> = [
     { value: "URGENT", label: "Próximos 12 meses" },
     ...EXPIRY_BUCKETS.map((b) => ({ value: b, label: EXPIRY_BUCKET_LABEL[b], count: risk.byBucket[b].lots })),
@@ -1771,7 +1789,7 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
     { value: "ALL", label: "Todos" },
   ];
   const columns: Column<LotRiskRow>[] = [
-    { key: "description", label: "Producto", sort: (r) => r.item.description, render: (r) => <ProductCell code={r.item.medCode} description={r.item.description} sub={whereOf(r.item)} /> },
+    { key: "description", label: "Producto", sort: (r) => r.item.description, render: (r) => <ProductCell code={r.item.medCode} description={r.item.description} sub={whereOf(r)} /> },
     { key: "lot", label: "Lote", render: (r) => <span className="font-mono text-[12px]">{r.lot.lot || "—"}</span> },
     { key: "expiry", label: "Vence", sort: (r) => r.lot.expiry?.getTime() ?? null, render: (r) => <span className="whitespace-nowrap">{dateText(r.lot.expiry)}<span className="block text-[11px] text-slate-400">{r.bucket === "EXPIRED" ? "vencido" : `en ${dec(r.monthsToExpiry)} meses`}</span></span> },
     { key: "balance", label: "Saldo", align: "right", sort: (r) => r.lot.balance, firstDir: "desc", render: (r) => <span className="font-mono">{formatNumber(r.lot.balance)}</span> },
@@ -1809,15 +1827,15 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
         rows={rows}
         columns={columns}
         excel={{ name: "Vencimientos", title: until ? `Lotes que vencen hasta ${monthFull(until)}` : "Lotes en riesgo de vencer sin usarse", subtitle: ctx.reportTitle, columns: [
-          ...xSite(ctx, (r: LotRiskRow) => r.item), ...xProduct((r: LotRiskRow) => r.item), { header: "Lote", width: 14, value: (r) => r.lot.lot },
+          ...xLotSite(ctx, (r: LotRiskRow) => r), ...xProduct((r: LotRiskRow) => r.item), { header: "Lote", width: 14, value: (r) => r.lot.lot },
           { header: "Vence", width: 12, fmt: "date", value: (r) => r.lot.expiry ?? "" }, { header: "Meses al vencimiento", width: 12, fmt: "dec1", value: (r) => r.monthsToExpiry },
           { header: "Saldo", width: 10, fmt: "int", value: (r) => r.lot.balance }, { header: "CPA", width: 9, fmt: "dec1", value: (r) => r.item.cpa }, { header: "Por consumir", width: 11, fmt: "int", value: (r) => r.usable },
           { header: "En riesgo", width: 10, fmt: "int", value: (r) => r.atRisk }, { header: "Precio", width: 10, fmt: "money", value: (r) => r.item.price || 0 }, { header: "Valor en riesgo", width: 13, fmt: "money", value: (r) => r.value },
           ...(until ? [{ header: "Valor del lote", width: 13, fmt: "money" as const, value: (r: LotRiskRow) => r.lot.balance * (r.item.price || 0) }] : []),
         ] }}
-        rowKey={(r) => `${r.item.code}|${r.item.medCode}|${r.lot.lot}|${r.lot.expiry?.getTime()}`}
+        rowKey={(r) => `${r.item.code}|${r.item.medCode}|${r.lot.site ?? ""}|${r.lot.lot}|${r.lot.expiry?.getTime()}`}
         itemLabel="lotes"
-        searchOf={(r) => `${r.item.medCode} ${r.item.description} ${whereOf(r.item)} ${r.lot.lot}`}
+        searchOf={(r) => `${r.item.medCode} ${r.item.description} ${whereOf(r)} ${r.lot.lot}`}
         placeholder="Buscar producto, lote o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.item, rows.map((x) => x.item))}
         toolbar={<><FilterPopover
@@ -1834,7 +1852,7 @@ export const ExpiryReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
         </FilterPopover>{est && <button type="button" onClick={() => setEst(null)} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 text-[12.5px] font-bold text-slate-600 hover:bg-slate-50"><X className="h-3.5 w-3.5" /> Quitar filtro</button>}</>}
         card={(r) => (
           <>
-            <ProductCell code={r.item.medCode} description={r.item.description} sub={whereOf(r.item)} />
+            <ProductCell code={r.item.medCode} description={r.item.description} sub={whereOf(r)} />
             <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-slate-600">
               <span>Lote <b className="font-mono">{r.lot.lot}</b></span>
               <span>Vence <b>{dateText(r.lot.expiry)}</b></span>
@@ -2173,7 +2191,7 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
     return { value, needs };
   }, [ctx]);
   const movable = movableNeeds.value;
-  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(ctx.report.items).map(mergeSameLots), ctx.asOf), [ctx.byPharmacy, ctx.report.items, ctx.asOf]);
+  const risk = useMemo(() => lotRiskReport(ctx.byPharmacy(ctx.report.items), ctx.asOf), [ctx.byPharmacy, ctx.report.items, ctx.asOf]);
   const overlap = useMemo(() => overstockAtRisk(data.rows, risk.rows), [data, risk]);
   const columns: Column<OverstockRow>[] = [
     { key: "description", label: "Producto", sort: (r) => r.item.description, render: (r) => <ProductCell code={r.item.medCode} description={r.item.description} sub={r.item.name} /> },
@@ -2191,13 +2209,13 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
   ];
   // Con «Vence hasta», la tabla y el Excel son los lotes que vencen hasta ese mes, cada uno con su
   // saldo (2026-12-04: con el producto y «Vence primero» parecía que todo el stock vencía ese día).
-  // El mismo lote en varias farmacias del hospital va en una fila (`mergeSameLots`).
+  // Cada lote en la farmacia o el puesto donde está, con su nombre (`lotWhere`).
   type OverLotRow = { row: OverstockRow; lot: Lot };
   const lotRows: OverLotRow[] = until
-    ? tableRows.flatMap((row) => mergeSameLots(row.item).lots.filter((l) => l.balance > 0 && expiresByDate(l.expiry, until)).map((lot) => ({ row, lot })))
+    ? tableRows.flatMap((row) => row.item.lots.filter((l) => l.balance > 0 && expiresByDate(l.expiry, until)).map((lot) => ({ row, lot })))
     : [];
   const lotColumns: Column<OverLotRow>[] = [
-    { key: "description", label: "Producto", sort: (r) => r.row.item.description, render: (r) => <ProductCell code={r.row.item.medCode} description={r.row.item.description} sub={r.row.item.name} /> },
+    { key: "description", label: "Producto", sort: (r) => r.row.item.description, render: (r) => <ProductCell code={r.row.item.medCode} description={r.row.item.description} sub={lotWhere(ctx, r.row.item, r.lot)} /> },
     { key: "lot", label: "Lote", render: (r) => <span className="font-mono text-[12px]">{r.lot.lot || "—"}</span> },
     { key: "expiry", label: "Vence", sort: (r) => r.lot.expiry?.getTime() ?? null, render: (r) => <span className="whitespace-nowrap">{dateText(r.lot.expiry)}</span> },
     { key: "balance", label: "Saldo del lote", align: "right", sort: (r) => r.lot.balance, firstDir: "desc", render: (r) => <span className="font-mono font-bold">{formatNumber(r.lot.balance)}</span> },
@@ -2248,21 +2266,21 @@ export const OverstockReport: React.FC<{ ctx: ReportContext }> = ({ ctx }) => {
         rows={lotRows}
         columns={lotColumns}
         excel={{ name: "Sobrestock", title: `Lotes de productos con excedente que vencen hasta ${monthFull(until)}`, subtitle: ctx.reportTitle, columns: [
-          ...xSite(ctx, (r: OverLotRow) => r.row.item), ...xProduct((r: OverLotRow) => r.row.item), { header: "Lote", width: 14, value: (r) => r.lot.lot },
+          ...xLotSite(ctx, (r: OverLotRow) => ({ item: r.row.item, lot: r.lot })), ...xProduct((r: OverLotRow) => r.row.item), { header: "Lote", width: 14, value: (r) => r.lot.lot },
           { header: "Vence", width: 12, fmt: "date", value: (r) => r.lot.expiry ?? "" }, { header: "Saldo del lote", width: 12, fmt: "int", value: (r) => r.lot.balance },
           { header: "Valor del lote", width: 13, fmt: "money", value: (r) => r.lot.balance * (r.row.item.price || 0) }, { header: "Precio", width: 10, fmt: "money", value: (r) => r.row.item.price || 0 },
           { header: "Stock total del producto", width: 14, fmt: "int", value: (r) => r.row.item.stock }, { header: "CPA", width: 9, fmt: "dec1", value: (r) => r.row.item.cpa },
           { header: "Meses de stock", width: 11, fmt: "dec1", value: (r) => xNum(r.row.item.months) }, { header: "Excedente del producto", width: 14, fmt: "int", value: (r) => r.row.excess },
         ] }}
-        rowKey={(r) => `${r.row.item.code}|${r.row.item.medCode}|${r.lot.lot}|${r.lot.expiry?.getTime()}`}
+        rowKey={(r) => `${r.row.item.code}|${r.row.item.medCode}|${r.lot.site ?? ""}|${r.lot.lot}|${r.lot.expiry?.getTime()}`}
         itemLabel="lotes"
-        searchOf={(r) => `${r.row.item.medCode} ${r.row.item.description} ${r.row.item.name} ${r.lot.lot}`}
+        searchOf={(r) => `${r.row.item.medCode} ${r.row.item.description} ${r.row.item.name} ${lotWhere(ctx, r.row.item, r.lot)} ${r.lot.lot}`}
         placeholder="Buscar producto, lote o establecimiento…"
         onRowClick={(r, rows) => ctx.openProduct(r.row.item, rows.map((x) => x.row.item))}
         toolbar={toolbar}
         card={(r) => (
           <>
-            <ProductCell code={r.row.item.medCode} description={r.row.item.description} sub={r.row.item.name} />
+            <ProductCell code={r.row.item.medCode} description={r.row.item.description} sub={lotWhere(ctx, r.row.item, r.lot)} />
             <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-slate-600">
               <span>Lote <b className="font-mono">{r.lot.lot || "—"}</b></span>
               <span>Vence <b>{dateText(r.lot.expiry)}</b></span>
