@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, ArrowLeft, ArrowRight, CalendarRange, Check, ChevronDown, ChevronRight, FileSpreadsheet, History, ListChecks, MapPin, MoreVertical, Settings2, Trash2, WifiOff, X } from "lucide-react";
-import { EmptyState, KpiCard, KpiStrip, TableSearch } from "./ui/kit";
+import { AlertTriangle, ArrowLeft, ArrowRight, CalendarRange, Check, ChevronDown, ChevronRight, FileSpreadsheet, History, ListChecks, MapPin, Merge, MoreVertical, Settings2, Trash2, WifiOff, X } from "lucide-react";
+import { EmptyState, FormField, KpiCard, KpiStrip, TableSearch, inputClass } from "./ui/kit";
 import { CustomSelect } from "./ui/CustomSelect";
 import { BottomSheet } from "./ui/BottomSheet";
 import { ConfirmationDialog } from "./ui/ConfirmationDialog";
 import { FloatingActionButton } from "./ui/FloatingActionButton";
-import { ResponsiveDialog, dialogSecondaryButton } from "./ui/ResponsiveDialog";
+import { ResponsiveDialog, dialogPrimaryButton, dialogSecondaryButton } from "./ui/ResponsiveDialog";
 import { useIsDesktop } from "./ui/useIsDesktop";
 import { ChartCard, HistoryChart, HistoryLegend, InfoTip, LEVEL_COLOR, LEVEL_SOFT, TipBox, useChartTip } from "./AvailabilityCharts";
 import {
@@ -21,6 +21,7 @@ import {
   type HistoryCounts, type HistoryData, type HistoryEntityRow, type HistoryOptions, type HistorySave, type HistoryView,
 } from "../services/availabilityHistory";
 import { formatNumber } from "../services/numberFormat";
+import { fusedMicrored, fusionProblem, type MicroredFusion } from "../services/microredFusion";
 import type { DmeLevel } from "../services/stockStatus";
 
 /**
@@ -74,6 +75,9 @@ export const AvailabilityHistory: React.FC<{
   const [openState, setOpenState] = useState<{ row: HistoryEntityRow; list: HistoryEntityRow[] } | null>(null);
   const [monthsOpen, setMonthsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Microredes fusionadas de prueba: solo en esta pantalla, no se guardan (pedido del usuario).
+  const [fusions, setFusions] = useState<MicroredFusion[]>([]);
+  const [fusionOpen, setFusionOpen] = useState(false);
 
   const opts: HistoryOptions = useMemo(() => ({ rules: { all: formula.all, essential: formula.essential }, aggregate: formula.aggregate, levels: formula.levels }), [formula]);
   const levelOf = (v: number) => dmeLevelOf(v, formula.levels);
@@ -82,11 +86,12 @@ export const AvailabilityHistory: React.FC<{
   const prevMonths = useMemo(() => yearMonths(year - 1), [year]);
 
   const ungetOf = (code: string) => registry.get(code)?.red || "Sin registro";
-  const microredOf = (code: string) => registry.get(code)?.microred || "Sin microred";
+  const registryMicroredOf = (code: string) => registry.get(code)?.microred || "Sin microred";
+  const microredOf = (code: string) => fusedMicrored(fusions, ungetOf(code), registryMicroredOf(code));
   const nameOf = (code: string) => registry.get(code)?.name || code;
   const codes = useMemo(() => [...new Set((data?.records ?? []).map((r) => r.code))], [data]);
-  const ungets = useMemo(() => [...new Set(codes.map(ungetOf))].sort((a, b) => a.localeCompare(b, "es")), [codes, registry]); // eslint-disable-line react-hooks/exhaustive-deps
-  const microredes = useMemo(() => [...new Set(codes.filter((c) => unget === ALL || ungetOf(c) === unget).map(microredOf))].sort((a, b) => a.localeCompare(b, "es")), [codes, unget, registry]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ungets = useMemo(() => [...new Set(codes.map(ungetOf))].sort((a, b) => a.localeCompare(b, "es")), [codes, registry, fusions]); // eslint-disable-line react-hooks/exhaustive-deps
+  const microredes = useMemo(() => [...new Set(codes.filter((c) => unget === ALL || ungetOf(c) === unget).map(microredOf))].sort((a, b) => a.localeCompare(b, "es")), [codes, unget, registry, fusions]); // eslint-disable-line react-hooks/exhaustive-deps
   // Los establecimientos fuera del análisis no cuentan: se ven aparte, en su propia pestaña.
   const inPlace = (code: string) => (unget === ALL || ungetOf(code) === unget) && (microred === ALL || microredOf(code) === microred) && (site === ALL || code === site);
   const inFilter = (code: string) => inPlace(code) && !isOut(code);
@@ -96,14 +101,14 @@ export const AvailabilityHistory: React.FC<{
     essential: historySeries(index, "essential", months, inFilter, opts),
     prevAll: historySeries(index, "all", prevMonths, inFilter, opts),
     prevEssential: historySeries(index, "essential", prevMonths, inFilter, opts),
-  }), [index, months, prevMonths, opts, unget, microred, site, registry, isOut]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [index, months, prevMonths, opts, unget, microred, site, registry, fusions, isOut]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Establecimientos esperados: los que tienen algo guardado en el año, dentro de lo que se mira.
   const expected = useMemo(() => {
     const set = new Set<string>();
     for (const v of ["all", "essential"] as HistoryView[]) for (const m of months) for (const code of index.get(v)?.get(m)?.keys() ?? []) if (inFilter(code)) set.add(code);
     return set;
-  }, [index, months, unget, microred, site, registry, isOut]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [index, months, unget, microred, site, registry, fusions, isOut]); // eslint-disable-line react-hooks/exhaustive-deps
   const coverage = series.all.map((p, i) => ({ establishments: Math.max(p.establishments, series.essential[i].establishments), expected: expected.size }));
   const withData = months.map((_, i) => series.all[i].pct !== null || series.essential[i].pct !== null);
   const lastIdx = withData.lastIndexOf(true);
@@ -123,16 +128,29 @@ export const AvailabilityHistory: React.FC<{
     // Con una microred o un establecimiento elegidos, la pestaña de microredes sobra (sería una fila).
     if (!byUnget && (microredes.length < 2 || microred !== ALL || site !== ALL)) return null;
     return historyRows(index, view, months, (code) => (inFilter(code) ? (byUnget ? ungetOf(code) : microredOf(code)) : null), (key) => ({ name: key, group: "" }), opts);
-  }, [index, view, months, byUnget, microredes, opts, unget, microred, site, registry, isOut]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [index, view, months, byUnget, microredes, opts, unget, microred, site, registry, fusions, isOut]); // eslint-disable-line react-hooks/exhaustive-deps
   const establishmentRows = useMemo(
     () => historyRows(index, view, months, (code) => (inFilter(code) ? code : null), (code) => ({ name: nameOf(code), group: byUnget ? `${ungetOf(code)} · ${microredOf(code)}` : microredOf(code) }), opts),
-    [index, view, months, opts, unget, microred, site, registry, byUnget, isOut], // eslint-disable-line react-hooks/exhaustive-deps
+    [index, view, months, opts, unget, microred, site, registry, fusions, byUnget, isOut], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const outsideRows = useMemo(
     () => historyRows(index, view, months, (code) => (inPlace(code) && isOut(code) ? code : null), (code) => ({ name: nameOf(code), group: byUnget ? `${ungetOf(code)} · ${microredOf(code)}` : microredOf(code) }), opts),
-    [index, view, months, opts, unget, microred, site, registry, byUnget, isOut], // eslint-disable-line react-hooks/exhaustive-deps
+    [index, view, months, opts, unget, microred, site, registry, fusions, byUnget, isOut], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
+  // Microredes del registro por UNGET, para el diálogo de fusión.
+  const fusionOptions = useMemo(() => {
+    const by = new Map<string, Map<string, number>>();
+    for (const c of codes) {
+      if (isOut(c)) continue;
+      const u = ungetOf(c), m = registryMicroredOf(c);
+      const inner = by.get(u) ?? new Map<string, number>();
+      inner.set(m, (inner.get(m) ?? 0) + 1);
+      by.set(u, inner);
+    }
+    return [...by.entries()].map(([u, inner]) => ({ unget: u, microredes: [...inner.entries()].map(([name, establishments]) => ({ name, establishments })).sort((a, b) => a.name.localeCompare(b.name, "es")) }))
+      .filter((g) => g.microredes.length > 1).sort((a, b) => a.unget.localeCompare(b.unget, "es"));
+  }, [codes, registry, isOut]); // eslint-disable-line react-hooks/exhaustive-deps
   if (status === "loading") {
     return <div className="grid min-h-[40vh] place-items-center"><p className="text-[13px] text-slate-500">Cargando el historial…</p></div>;
   }
@@ -202,6 +220,16 @@ export const AvailabilityHistory: React.FC<{
     else if (value.startsWith("m:")) { const [u, m] = value.slice(2).split("|"); setUnget(u); setMicrored(m); setSite(ALL); }
     else if (value.startsWith("s:")) { const code = value.slice(2); setUnget(ungetOf(code)); setMicrored(microredOf(code)); setSite(code); }
   };
+  // Al fusionar o deshacer, lo que se mira sigue a su microred (la fusión o la suya otra vez).
+  const changeFusions = (next: MicroredFusion[]) => {
+    setFusions(next);
+    if (site !== ALL) setMicrored(fusedMicrored(next, ungetOf(site), registryMicroredOf(site)));
+    else if (microred !== ALL) {
+      const into = next.find((f) => f.unget === unget && f.microredes.includes(microred));
+      if (into) setMicrored(into.name);
+      else if (!next.some((f) => f.unget === unget && f.name === microred) && !codes.some((c) => ungetOf(c) === unget && registryMicroredOf(c) === microred)) setMicrored(ALL);
+    }
+  };
   const inAnalysis = codes.filter((c) => !isOut(c));
   const microredPairs = [...new Map(inAnalysis.map((c) => [`${ungetOf(c)}|${microredOf(c)}`, { unget: ungetOf(c), microred: microredOf(c) }])).values()].sort((a, b) => a.microred.localeCompare(b.microred, "es"));
   const focusGroups: FocusGroup[] = [
@@ -239,6 +267,12 @@ export const AvailabilityHistory: React.FC<{
       <button type="button" onClick={() => { setMenuOpen(false); setMonthsOpen(true); }} className="flex h-12 w-full items-center gap-3 rounded-xl px-3 text-[14px] font-bold text-slate-700 hover:bg-slate-50">
         <CalendarRange className="h-5 w-5" />Meses guardados
       </button>
+      {fusionOptions.length > 0 && (
+        <button type="button" onClick={() => { setMenuOpen(false); setFusionOpen(true); }} className="flex h-12 w-full items-center gap-3 rounded-xl px-3 text-[14px] font-bold text-slate-700 hover:bg-slate-50">
+          <Merge className="h-5 w-5" /><span className="flex-1 text-left">Fusionar microredes</span>
+          {fusions.length > 0 && <span className="text-[12px] font-bold text-teal-700">{fusions.length} de prueba</span>}
+        </button>
+      )}
       <button type="button" onClick={() => { setMenuOpen(false); onEditSites(); }} className="flex h-12 w-full items-center gap-3 rounded-xl px-3 text-[14px] font-bold text-slate-700 hover:bg-slate-50">
         <ListChecks className="h-5 w-5" /><span className="flex-1 text-left">Establecimientos del análisis</span>
         {outsideCount > 0 && <span className="text-[12px] font-bold text-slate-400">{outsideCount} fuera</span>}
@@ -383,6 +417,20 @@ export const AvailabilityHistory: React.FC<{
         </div>
       )}
 
+      {fusions.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl border border-teal-200 bg-teal-50 px-4 py-2.5 text-[12.5px] text-teal-900 sm:flex-row sm:items-center">
+          <Merge className="hidden h-4 w-4 shrink-0 text-teal-700 sm:block" />
+          <p className="min-w-0 flex-1">
+            <b>Fusión de prueba, no se guarda:</b>{" "}
+            {fusions.map((f, i) => <React.Fragment key={f.name}>{i > 0 && " · "}<b>{f.name}</b> = {f.microredes.join(" + ")}</React.Fragment>)}
+          </p>
+          <div className="flex shrink-0 gap-2">
+            <button type="button" onClick={() => setFusionOpen(true)} className="h-8 rounded-lg border border-teal-200 bg-white px-3 text-[12px] font-bold text-teal-800 hover:bg-teal-100">Cambiar</button>
+            <button type="button" onClick={() => changeFusions([])} className="h-8 rounded-lg border border-teal-200 bg-white px-3 text-[12px] font-bold text-teal-800 hover:bg-teal-100">Deshacer</button>
+          </div>
+        </div>
+      )}
+
       {offline && (
         <p className="flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-2.5 text-[12.5px] font-semibold text-amber-800"><WifiOff className="h-4 w-4 shrink-0" />Sin conexión: se muestra la última copia del historial guardada en este equipo.</p>
       )}
@@ -523,6 +571,8 @@ export const AvailabilityHistory: React.FC<{
         formula={formula}
       />
 
+      <FusionDialog open={fusionOpen} onClose={() => setFusionOpen(false)} options={fusionOptions} fusions={fusions} onChange={changeFusions} preferredUnget={unget !== ALL ? unget : null} />
+
       <BottomSheet open={menuOpen && !isDesktop} title="Acciones" onClose={() => setMenuOpen(false)}>{menuItems}</BottomSheet>
       {fab}
     </div>
@@ -530,6 +580,98 @@ export const AvailabilityHistory: React.FC<{
 };
 
 type TableTab = "groups" | "sites" | "outside";
+
+/* ---------------------------------------------------------------- Fusión de microredes de prueba */
+
+/**
+ * Juntar dos o más microredes de una UNGET con otro nombre, para ver su disponibilidad como una
+ * sola (pedido del usuario del 2026-12-21). Solo en esta pantalla: no se guarda en la base ni en
+ * el equipo, y se deshace al salir del historial.
+ */
+const FusionDialog: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  options: Array<{ unget: string; microredes: Array<{ name: string; establishments: number }> }>;
+  fusions: MicroredFusion[];
+  onChange: (next: MicroredFusion[]) => void;
+  preferredUnget: string | null;
+}> = ({ open, onClose, options, fusions, onChange, preferredUnget }) => {
+  const [ungetPick, setUngetPick] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [name, setName] = useState("");
+  const [tried, setTried] = useState(false);
+  const unget = ungetPick && options.some((o) => o.unget === ungetPick) ? ungetPick : preferredUnget && options.some((o) => o.unget === preferredUnget) ? preferredUnget : options[0]?.unget ?? "";
+  const group = options.find((o) => o.unget === unget);
+  const fusedIn = (m: string) => fusions.find((f) => f.unget === unget && f.microredes.includes(m));
+  const problem = fusionProblem(name, picked, group?.microredes.map((m) => m.name) ?? [], fusions, unget);
+  const reset = () => { setPicked([]); setName(""); setTried(false); };
+  const close = () => { reset(); onClose(); };
+  const toggle = (m: string) => setPicked((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m]));
+  const submit = () => {
+    setTried(true);
+    if (problem) return;
+    onChange([...fusions, { name: name.trim(), unget, microredes: [...picked].sort((a, b) => a.localeCompare(b, "es")) }]);
+    reset();
+  };
+  const establishments = group?.microredes.filter((m) => picked.includes(m.name)).reduce((a, m) => a + m.establishments, 0) ?? 0;
+  return (
+    <ResponsiveDialog
+      open={open}
+      onClose={close}
+      size="lg"
+      title="Fusionar microredes"
+      subtitle="Solo para ver aquí cómo quedaría la disponibilidad juntas. No se guarda: lo guardado sigue por microred."
+      footer={
+        <>
+          <button type="button" onClick={close} className={dialogSecondaryButton}>Cerrar</button>
+          <button type="button" onClick={submit} className={dialogPrimaryButton}><Merge className="h-4 w-4" />Fusionar</button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {options.length > 1 && (
+          <CustomSelect size="lg" prefix="UNGET" ariaLabel="UNGET" value={unget} onChange={(v) => { setUngetPick(String(v)); reset(); }} options={options.map((o) => ({ value: o.unget, label: o.unget }))} />
+        )}
+        <div>
+          <p className="mb-1.5 text-xs font-black text-slate-700">Microredes que se juntan <span className="text-red-500">*</span></p>
+          <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
+            {group?.microredes.map((m) => {
+              const into = fusedIn(m.name);
+              const on = picked.includes(m.name);
+              return (
+                <label key={m.name} className={`flex min-h-[48px] items-center gap-3 px-4 py-2 ${into ? "cursor-not-allowed bg-slate-50 text-slate-400" : "cursor-pointer hover:bg-slate-50"}`}>
+                  <input type="checkbox" className="h-4 w-4 accent-teal-600" checked={on} disabled={!!into} onChange={() => toggle(m.name)} />
+                  <span className="min-w-0 flex-1 font-bold">{m.name}</span>
+                  <span className="shrink-0 text-[12px] font-semibold text-slate-400">{into ? `ya en ${into.name}` : `${m.establishments} ${m.establishments === 1 ? "establecimiento" : "establecimientos"}`}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+        <FormField label="Nombre de la fusión" required hint={picked.length > 1 ? `${picked.length} microredes · ${establishments} establecimientos` : undefined}>
+          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); submit(); } }} placeholder="Por ejemplo: Bellavista 2" maxLength={60} />
+        </FormField>
+        {tried && problem && <p className="flex items-center gap-2 text-[12.5px] font-semibold text-red-600"><AlertTriangle className="h-4 w-4 shrink-0" />{problem}</p>}
+        {fusions.length > 0 && (
+          <div>
+            <p className="mb-1.5 text-xs font-black text-slate-700">Fusiones de prueba</p>
+            <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
+              {fusions.map((f) => (
+                <div key={`${f.unget}|${f.name}`} className="flex min-h-[48px] items-center gap-3 px-4 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-slate-800">{f.name}</p>
+                    <p className="text-[12px] text-slate-500">{f.microredes.join(" + ")}{options.length > 1 ? ` · UNGET ${f.unget}` : ""}</p>
+                  </div>
+                  <button type="button" onClick={() => onChange(fusions.filter((x) => x !== f))} className="h-9 shrink-0 rounded-lg border border-slate-200 bg-white px-3 text-[12px] font-bold text-slate-700 hover:bg-slate-50">Deshacer</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </ResponsiveDialog>
+  );
+};
 
 /* ---------------------------------------------------------------- Selector «Ver» */
 
