@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, ChevronRight, Database, LayoutGrid, Pill, RefreshCw, WifiOff } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Database, LayoutGrid, Pill, RefreshCw, TreePine, WifiOff } from "lucide-react";
 import { useOnline } from "./ui/useOnline";
 import { AppModule } from "../types";
 import { useAuth } from "../contexts/AuthContext";
 import { useNotifications } from "../contexts/NotificationsContext";
 import { greetingFor, limaLongDate, userFirstName } from "../services/sessionDisplay";
+import { seasonGreeting } from "../services/christmasSeason";
+import { useChristmas } from "./ChristmasDecor";
 import { SUGGESTED_TOOLS, loadCounts, topTools } from "../services/frequentTools";
 import { networkFiguresAt } from "../services/networkStockStatus";
 import { NAV_TINT_CLASSES, NavItem, NavTint, visibleNavSections } from "./navigation";
@@ -171,6 +173,7 @@ export const HomeModule: React.FC<{ onNavigate: (module: AppModule) => void }> =
   const { user, hasPermission } = useAuth();
   const { network, networkPending, networkChecking, refreshNetwork, pharmacySummary } = useNotifications();
   const now = useNow();
+  const christmas = useChristmas();
   const sections = visibleNavSections(hasPermission);
   const online = useOnline();
 
@@ -225,7 +228,9 @@ export const HomeModule: React.FC<{ onNavigate: (module: AppModule) => void }> =
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-slate-500">{limaLongDate(now)}</p>
           <h1 className="mt-1 text-[26px] font-black leading-tight tracking-tight text-slate-900 sm:text-[34px]">
-            {greetingFor(now)}, <span className="text-teal-600">{userFirstName(user)}</span>
+            {christmas
+              ? <>{seasonGreeting(now)}, <span className="text-teal-600">{userFirstName(user)}</span>!<TreePine aria-hidden="true" className="ml-2 inline-block h-7 w-7 -translate-y-0.5 text-emerald-600 sm:h-8 sm:w-8" /></>
+              : <>{greetingFor(now)}, <span className="text-teal-600">{userFirstName(user)}</span></>}
           </h1>
           <p className="mt-0.5 text-[14.5px] text-slate-500">¿Qué necesita hacer hoy?</p>
         </div>

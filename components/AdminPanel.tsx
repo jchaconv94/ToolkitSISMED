@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { api } from '../services/api';
 import { RoleConfig, HealthFacility, AVAILABLE_MODULES, LaborRegime, Profession } from '../types';
 import { canAssignRole } from '../services/userManagementRules';
-import { Users, Shield, X, Sliders, Save, Clock, Link2, AlertTriangle, RefreshCw, UserPlus, Edit, Power, Building2, Briefcase, Trash2, Search, Filter, Phone, Mail, Lock, Calendar, FileSpreadsheet, Wrench, Archive, MoreVertical, MoreHorizontal, MapPin, UserCheck, UserX, SlidersHorizontal, Plus, ChevronRight, ChevronDown, Check, ArrowLeft, BarChart2, ArrowRightLeft, HardDriveDownload } from 'lucide-react';
+import { TreePine, Users, Shield, X, Sliders, Save, Clock, Link2, AlertTriangle, RefreshCw, UserPlus, Edit, Power, Building2, Briefcase, Trash2, Search, Filter, Phone, Mail, Lock, Calendar, FileSpreadsheet, Wrench, Archive, MoreVertical, MoreHorizontal, MapPin, UserCheck, UserX, SlidersHorizontal, Plus, ChevronRight, ChevronDown, Check, ArrowLeft, BarChart2, ArrowRightLeft, HardDriveDownload } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
@@ -13,6 +13,7 @@ import { AdminOrganizationModule } from './AdminOrganizationModule';
 import { AdminCatalogsModule } from './AdminCatalogsModule';
 import { backupSettingsApi } from '../services/backupConnection';
 import { noticeSettingsApi } from '../services/noticeSettings';
+import { isSeasonOn, seasonApi, seasonUntil } from '../services/christmasSeason';
 import { DEFAULT_NOTICE_THRESHOLDS, NoticeThresholds } from '../services/notifications';
 import { NoticeSettingsCard } from './NoticeSettingsCard';
 import { SettingsRow, SettingsSection, settingsNumberClass } from './ui/SettingsSection';
@@ -101,6 +102,8 @@ export const AdminPanel: React.FC<{ currentView?: string }> = ({ currentView }) 
   // Backups SISMED: el límite vive en su propia tabla, que solo escribe el administrador.
   const [backupLimit, setBackupLimit] = useState<{ saved: number | null; value: number; error: string | null }>({ saved: null, value: 1, error: null });
   // Umbrales de la campanita de avisos: también en su propia tabla (SUPABASE_AVISOS_PARAMETROS.sql).
+  // Temporada navideña: encendida o no (lo que se ve hoy), aparte de system_config.
+  const [season, setSeason] = useState<{ saved: boolean | null; value: boolean; error: string | null }>({ saved: null, value: false, error: null });
   const [noticeLimits, setNoticeLimits] = useState<{ saved: NoticeThresholds | null; value: NoticeThresholds; error: string | null }>({ saved: null, value: DEFAULT_NOTICE_THRESHOLDS, error: null });
   const [isRefreshingUsers, setIsRefreshingUsers] = useState(false);
 
@@ -921,6 +924,9 @@ export const AdminPanel: React.FC<{ currentView?: string }> = ({ currentView }) 
       backupSettingsApi.get()
           .then((s) => setBackupLimit({ saved: s.dailyLimit, value: s.dailyLimit, error: null }))
           .catch((e: any) => setBackupLimit((prev) => ({ ...prev, error: e?.message || 'No se pudo leer el límite.' })));
+      seasonApi.get()
+          .then((s) => { const on = isSeasonOn(s); setSeason({ saved: on, value: on, error: null }); })
+          .catch((e: any) => setSeason((prev) => ({ ...prev, error: e?.message || 'No se pudo leer la temporada navideña.' })));
       noticeSettingsApi.get()
           .then(({ staleDays, expiryDays }) => setNoticeLimits({ saved: { staleDays, expiryDays }, value: { staleDays, expiryDays }, error: null }))
           .catch((e: any) => setNoticeLimits((prev) => ({ ...prev, error: `${e?.message || 'No se pudieron leer los avisos.'} Mientras tanto se usan ${DEFAULT_NOTICE_THRESHOLDS.staleDays} y ${DEFAULT_NOTICE_THRESHOLDS.expiryDays} días.` })));
@@ -948,6 +954,17 @@ export const AdminPanel: React.FC<{ currentView?: string }> = ({ currentView }) 
               setNoticeLimits((prev) => ({ ...prev, saved: prev.value, error: null }));
           } catch (e: any) {
               toast.error(e?.message || 'No se pudieron guardar los avisos.', { id: toastId });
+              setIsSavingConfig(false);
+              return;
+          }
+      }
+
+      if (season.saved != null && season.value !== season.saved) {
+          try {
+              await seasonApi.save(season.value);
+              setSeason((prev) => ({ ...prev, saved: prev.value, error: null }));
+          } catch (e: any) {
+              toast.error(e?.message || 'No se pudo guardar la temporada navideña.', { id: toastId });
               setIsSavingConfig(false);
               return;
           }
@@ -2101,12 +2118,14 @@ export const AdminPanel: React.FC<{ currentView?: string }> = ({ currentView }) 
                         backups: backupLimit.saved != null && backupLimit.value !== backupLimit.saved,
                         staleDays: !!noticeLimits.saved && noticeLimits.value.staleDays !== noticeLimits.saved.staleDays,
                         expiryDays: !!noticeLimits.saved && noticeLimits.value.expiryDays !== noticeLimits.saved.expiryDays,
+                        season: season.saved != null && season.value !== season.saved,
                     };
                     const changeCount = Object.values(changed).filter(Boolean).length;
                     const discardParams = () => {
                         setTempConfig(systemConfig);
                         setBackupLimit(prev => ({ ...prev, value: prev.saved ?? prev.value }));
                         setNoticeLimits(prev => ({ ...prev, value: prev.saved ?? prev.value }));
+                        setSeason(prev => ({ ...prev, value: prev.saved ?? prev.value }));
                     };
                     const turningOnMaintenance = !!tempConfig.maintenanceMode && !systemConfig.maintenanceMode;
                     const textareaClass = 'h-24 w-full resize-none rounded-xl border border-slate-200 bg-white p-3 text-sm text-slate-800 outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-100';
@@ -2161,6 +2180,33 @@ export const AdminPanel: React.FC<{ currentView?: string }> = ({ currentView }) 
                                     error={noticeLimits.error}
                                     onChange={(value) => setNoticeLimits((prev) => ({ ...prev, value }))}
                                 />
+                            )}
+
+                            {currentUser?.role === 'ADMIN' && (
+                                <SettingsSection icon={<TreePine />} iconClass="bg-emerald-50 text-emerald-700" title="Temporada navideña" subtitle="Adornos de la web para todos los usuarios">
+                                    <SettingsRow
+                                        label="Adornos navideños"
+                                        changed={changed.season}
+                                        help={season.value
+                                            ? `Nieve suave, gorrito en el logo, luces en la cabecera y saludo en Inicio. Se apagan solos el 7 de enero de ${seasonUntil().slice(0, 4)}.`
+                                            : 'La web se ve como siempre.'}
+                                    >
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-checked={season.value}
+                                            aria-label="Adornos navideños"
+                                            disabled={season.saved == null}
+                                            onClick={() => setSeason((prev) => ({ ...prev, value: !prev.value }))}
+                                            className={`relative block h-7 w-12 cursor-pointer rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${season.value ? 'bg-emerald-600' : 'bg-slate-200'}`}
+                                        >
+                                            <span className={`absolute top-0.5 grid h-6 w-6 place-items-center rounded-full bg-white shadow transition-all ${season.value ? 'left-[22px]' : 'left-0.5'}`}>
+                                                {season.value && <Check className="h-3.5 w-3.5 text-emerald-600" />}
+                                            </span>
+                                        </button>
+                                    </SettingsRow>
+                                    {season.error && <p className="px-4 py-3 text-xs text-amber-700 md:px-5">{season.error}</p>}
+                                </SettingsSection>
                             )}
 
                             {currentUser?.role === 'ADMIN' && (
