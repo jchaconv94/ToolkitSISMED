@@ -15,6 +15,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { BrandMark } from './ui/BrandLogo';
+import { ChristmasSnow, WithSantaHat } from './ChristmasDecor';
 import { PinLogin } from './PinLogin';
 import { FingerprintLogin } from './FingerprintLogin';
 import { isDesktopPointer, readStoredDevice, type StoredDevice } from '../services/deviceAccess';
@@ -139,6 +140,8 @@ export const LoginScreen: React.FC = () => {
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-[#EEF3F2] text-[#10201E] lg:flex-row">
+      {/* Temporada navideña: con lo último que se leyó en este equipo (aún no hay sesión). */}
+      <ChristmasSnow />
       {/* Panel de marca (escritorio) */}
       <aside
         className="relative hidden min-h-[640px] flex-[1.15] flex-col justify-between overflow-hidden px-16 py-14 text-white lg:flex"
@@ -164,7 +167,7 @@ export const LoginScreen: React.FC = () => {
         </div>
 
         <div className="relative flex items-center gap-3">
-          <BrandMark size={34} tone="dark" />
+          <WithSantaHat size={34}><BrandMark size={34} tone="dark" /></WithSantaHat>
           <span className="text-[17px] font-bold tracking-tight">Toolkit SISMED</span>
         </div>
 
@@ -220,7 +223,7 @@ export const LoginScreen: React.FC = () => {
         </div>
         <div className="relative flex flex-col gap-4">
           <h1 className="flex items-center gap-3 text-[34px] font-extrabold leading-none tracking-[-0.03em]">
-            <BrandMark size={40} tone="dark" />
+            <WithSantaHat size={40}><BrandMark size={40} tone="dark" /></WithSantaHat>
             <span>
               Toolkit <span className="text-[#5FD0BF]">SISMED</span>
             </span>

@@ -6,7 +6,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useNotifications } from "../contexts/NotificationsContext";
 import { greetingFor, limaLongDate, userFirstName } from "../services/sessionDisplay";
 import { seasonGreeting } from "../services/christmasSeason";
-import { useChristmas } from "./ChristmasDecor";
+import { NewYearFireworks, useChristmas } from "./ChristmasDecor";
 import { SUGGESTED_TOOLS, loadCounts, topTools } from "../services/frequentTools";
 import { networkFiguresAt } from "../services/networkStockStatus";
 import { NAV_TINT_CLASSES, NavItem, NavTint, visibleNavSections } from "./navigation";
@@ -224,6 +224,7 @@ export const HomeModule: React.FC<{ onNavigate: (module: AppModule) => void }> =
 
   return (
     <div className="space-y-6 pb-6 pt-3 sm:pt-5 md:space-y-8 lg:px-3">
+      <NewYearFireworks username={user?.username || ""} />
       <div className={`grid grid-cols-1 items-center gap-4 animate-in fade-in slide-in-from-bottom-1 duration-300 ${summary ? "lg:grid-cols-[minmax(0,1fr)_500px] lg:gap-8" : ""}`}>
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-slate-500">{limaLongDate(now)}</p>
