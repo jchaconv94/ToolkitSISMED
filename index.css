@@ -220,9 +220,50 @@ body {
 /* Animación navideña de bienvenida (components/ChristmasIntro.tsx). */
 .xmas-intro-star { opacity: .35; animation: xmas-intro-twinkle 2.6s ease-in-out infinite; }
 @keyframes xmas-intro-twinkle { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
-.xmas-intro-grow { transform-origin: 50% 100%; animation: xmas-intro-grow 1.3s cubic-bezier(.2,.9,.3,1.2) .3s both; }
-@keyframes xmas-intro-grow { from { opacity: 0; transform: scale(.35); } to { opacity: 1; transform: scale(1); } }
-.xmas-intro-from-left { animation: xmas-intro-from-left 1.6s cubic-bezier(.25,.9,.35,1.1) 1.1s both; }
-@keyframes xmas-intro-from-left { from { opacity: 0; transform: translateX(-55vw); } to { opacity: 1; transform: translateX(0); } }
-.xmas-intro-walk-in { animation: xmas-intro-walk-in 3.2s cubic-bezier(.3,.6,.45,1) 1.4s both; }
-@keyframes xmas-intro-walk-in { from { transform: translateX(65vw); } to { transform: translateX(0); } }
+
+/* El árbol empieza apagado y se enciende cuando le llega la estrella. */
+.xi-tree-art { filter: saturate(.15) brightness(.42); transition: filter 1.6s ease-out; }
+.xi-lit .xi-tree-art { filter: saturate(1.08) brightness(1.04) drop-shadow(0 0 26px rgba(253, 224, 71, .28)); }
+.xi-tree .xi-star, .xi-tree .xi-orn, .xi-tree .xi-cord { opacity: 0; }
+.xi-lit .xi-star { animation: xi-star-on 1.1s ease-out both; filter: drop-shadow(0 0 10px #fde68a) drop-shadow(0 0 22px #f59e0b); }
+@keyframes xi-star-on { 0% { opacity: 0; filter: brightness(4) drop-shadow(0 0 40px #fff); } 100% { opacity: 1; } }
+.xi-lit .xi-orn { animation: xi-orn-on .7s ease-out both; }
+.xi-lit .xi-orn-1 { animation-delay: .35s; } .xi-lit .xi-orn-2 { animation-delay: .6s; } .xi-lit .xi-orn-3 { animation-delay: .85s; }
+.xi-lit .xi-orn-4 { animation-delay: 1.1s; } .xi-lit .xi-orn-5 { animation-delay: 1.35s; }
+@keyframes xi-orn-on { 0% { opacity: 0; filter: brightness(3); } 100% { opacity: 1; filter: none; } }
+.xi-lit .xi-cord { opacity: 1; transition: opacity 1.2s ease-out .3s; filter: drop-shadow(0 0 3px #a5f3fc); }
+.xi-bulb { opacity: 0; }
+.xi-lit .xi-bulb {
+  animation: xi-bulb-on .4s ease-out var(--xi-delay) both, xi-bulb-twinkle 1.5s ease-in-out calc(var(--xi-delay) + .4s + var(--xi-twinkle)) infinite;
+  filter: drop-shadow(0 0 4px currentColor) drop-shadow(0 0 10px currentColor);
+}
+@keyframes xi-bulb-on { 0% { opacity: 0; transform: scale(0); } 70% { opacity: 1; transform: scale(1.5); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes xi-bulb-twinkle { 0%, 100% { filter: brightness(1) drop-shadow(0 0 4px currentColor) drop-shadow(0 0 10px currentColor); } 50% { filter: brightness(.55) drop-shadow(0 0 1px currentColor); } }
+.xi-bulb { transform-box: fill-box; transform-origin: center; }
+
+/* Papá Noel aparece de la nada. */
+.xi-santa-in { transform-origin: 50% 100%; animation: xi-poof .9s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes xi-poof { 0% { opacity: 0; transform: scale(0); filter: blur(10px) brightness(3); } 55% { opacity: 1; transform: scale(1.12); filter: blur(0) brightness(1.6); } 100% { opacity: 1; transform: scale(1); filter: none; } }
+
+/* «Feliz Navidad» se escribe en el cielo, sin recuadro. */
+.xi-title {
+  padding: 0 .3em .08em;
+  font-size: clamp(56px, 14vw, 124px);
+  line-height: 1.12;
+  background: linear-gradient(100deg, #fde68a 0%, #fff7d6 30%, #fbbf24 55%, #fff7d6 75%, #fde68a 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 14px rgba(253, 224, 71, .45)) drop-shadow(0 4px 18px rgba(2, 6, 23, .8));
+  clip-path: inset(0 100% 0 0);
+}
+.xi-title-in { animation: xi-write 1.9s cubic-bezier(.45, .05, .4, 1) forwards, xi-shimmer 4s linear 1.9s infinite; }
+@keyframes xi-write { to { clip-path: inset(0 0 0 0); } }
+@keyframes xi-shimmer { to { background-position: -200% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .xi-title { clip-path: none; }
+  .xi-tree-art, .xi-lit .xi-star, .xi-lit .xi-orn, .xi-lit .xi-bulb, .xi-santa-in, .xi-title-in { animation: none; transition: none; }
+  .xi-lit .xi-star, .xi-lit .xi-orn, .xi-lit .xi-bulb { opacity: 1; }
+}

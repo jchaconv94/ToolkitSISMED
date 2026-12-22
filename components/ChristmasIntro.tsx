@@ -1,28 +1,33 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { TreePine } from "lucide-react";
 import { christmasIntroYear, seasonApi } from "../services/christmasSeason";
 import { isOnline } from "../services/connectivity";
 import { useChristmas } from "./ChristmasDecor";
 
 /**
- * Animación navideña de bienvenida (2026-12-22, pedido del usuario: «que la primera vez que un
- * usuario ingresa se muestre una animación navideña… y que al final sea un mensaje: Feliz
- * Navidad»). La noche se cubre de nieve, aparece el arbolito, entra el muñeco de nieve, llega Papá
- * Noel caminando con su saco y sale la tarjeta con el saludo. Una sola vez por usuario y por
- * Navidad, guardado en Supabase (`seasonApi.claimIntro`), con la temporada encendida y hasta el 30
- * de diciembre (desde el 31 sale la bienvenida de Año Nuevo).
+ * Animación navideña de bienvenida (2026-12-22, pedido del usuario: «que aparezca de la nada el
+ * Papá Noel… y haga alguna acción… ponga la estrella en el árbol… o prenda sus foquitos»). Es una
+ * escena corta:
+ *   1. De noche, con nieve, el arbolito está apagado (sin estrella, sin adornos, sin luces).
+ *   2. Papá Noel aparece de la nada en un destello.
+ *   3. Lanza una estrella que vuela dejando chispas y se posa en la punta del árbol.
+ *   4. El árbol se enciende: la estrella brilla, salen los adornos, se prenden los foquitos.
+ *   5. «Feliz Navidad» se escribe en el cielo, sin recuadro (el usuario no quería «un cuadrado»),
+ *      con el nombre, el mensaje y «¡Gracias!».
+ * Una sola vez por usuario y por Navidad, guardado en Supabase (`seasonApi.claimIntro`), con la
+ * temporada encendida y hasta el 30 de diciembre (desde el 31 sale la bienvenida de Año Nuevo).
  *
  * Los personajes son animaciones Lottie de LottieFiles, gratuitas con la Lottie Simple License
- * (uso comercial permitido), elegidas por el usuario entre varias opciones:
+ * (uso comercial permitido), elegidas por el usuario:
  *   - Papá Noel: «Papa Noel, Santa Claus animation», de Hassan Sadeghi
  *     (lottiefiles.com/free-animation/papa-noel-santa-claus-animation-JsjbRBKCcJ).
  *   - Arbolito: «Christmas tree», de Christina Bublyk
- *     (lottiefiles.com/free-animation/christmas-tree-nJPrnGcGZd).
+ *     (lottiefiles.com/free-animation/christmas-tree-nJPrnGcGZd). A sus capas se les puso una
+ *     clase (`xi-star`, `xi-orn`, `xi-cord`) para apagarlas y encenderlas desde `index.css`.
  *   - Muñeco de nieve: «Happy snowman jumping and waving his hand», de Dmitry
  *     (lottiefiles.com/free-animation/happy-snowman-jumping-and-waving-his-hand-F7pByTPhll).
- * Van dentro de la app (`assets/navidad/`), así que funcionan sin internet; el reproductor y los
- * dibujos se cargan solo cuando la animación va a salir.
+ * El texto usa Great Vibes (OFL). Todo va dentro de la app, así que funciona sin internet, y se
+ * carga solo cuando la animación va a salir.
  */
 
 type LottieData = Record<string, unknown>;
@@ -34,7 +39,9 @@ const loadCast = async (): Promise<Cast> => {
     import("../assets/navidad/papa-noel.json"),
     import("../assets/navidad/arbol.json"),
     import("../assets/navidad/muneco.json"),
+    import("@fontsource/great-vibes/latin-400.css"),
   ]);
+  try { await document.fonts?.load('400 64px "Great Vibes"'); } catch { /* sigue con la letra de respaldo */ }
   return { lottie: player.default, santa: santa.default, tree: tree.default, snowman: snowman.default };
 };
 
@@ -43,8 +50,21 @@ const useReducedMotion = () => {
   return reduced;
 };
 
-/** Un personaje: recorta el lienzo a su dibujo (`viewBox`) y lo apoya en el suelo. */
-const Character: React.FC<{ cast: Cast; data: LottieData; viewBox: string; still: boolean; speed?: number; className?: string; style?: React.CSSProperties }> = ({ cast, data, viewBox, still, speed = 1, className, style }) => {
+/** Recorte de cada dibujo dentro de su lienzo (x, y, ancho, alto). */
+const TREE_BOX = [78, 32, 434, 514] as const;
+const SANTA_BOX = "79 61 361 387";
+const SNOWMAN_BOX = "540 160 840 820";
+/** Punta del árbol (donde va la estrella), en coordenadas de su lienzo. */
+const TREE_TOP = [335, 82] as const;
+/** Foquitos a lo largo de las guirnaldas del árbol, de arriba abajo. */
+const BULBS: Array<[number, number]> = [
+  [262, 168], [290, 212], [330, 236], [372, 230], [398, 196],
+  [205, 292], [232, 330], [282, 360], [338, 368], [392, 350], [428, 316],
+  [128, 402], [146, 450], [196, 470], [262, 474], [322, 462], [380, 448], [430, 432], [456, 404],
+];
+const BULB_COLORS = ["#fde047", "#f87171", "#7dd3fc", "#fdba74", "#f9a8d4", "#86efac"];
+
+const Character: React.FC<{ cast: Cast; data: LottieData; viewBox: string; still: boolean; speed?: number; className?: string }> = ({ cast, data, viewBox, still, speed = 1, className }) => {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!ref.current) return;
@@ -60,7 +80,91 @@ const Character: React.FC<{ cast: Cast; data: LottieData; viewBox: string; still
     if (still) anim.goToAndStop(Math.floor(anim.totalFrames / 2), true);
     return () => anim.destroy();
   }, [cast, data, viewBox, still, speed]);
-  return <div ref={ref} aria-hidden="true" className={className} style={style} />;
+  return <div ref={ref} aria-hidden="true" className={className} />;
+};
+
+/** Chispas sobre un lienzo: estallidos y la estela de la estrella. */
+interface Spark { x: number; y: number; vx: number; vy: number; life: number; decay: number; size: number; hue: number; light: number; gravity: number; glint: boolean }
+const sparkEngine = (canvas: HTMLCanvasElement) => {
+  const ctx = canvas.getContext("2d");
+  const sparks: Spark[] = [];
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const resize = () => {
+    canvas.width = window.innerWidth * dpr;
+    canvas.height = window.innerHeight * dpr;
+    ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener("resize", resize);
+  let frame = 0;
+  const tick = () => {
+    if (ctx) {
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const p = sparks[i];
+        p.vx *= 0.96;
+        p.vy = p.vy * 0.96 + p.gravity;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= p.decay;
+        if (p.life <= 0) { sparks.splice(i, 1); continue; }
+        const a = Math.min(1, p.life * 1.3);
+        const color = `hsla(${p.hue}, 100%, ${p.light}%, ${a})`;
+        ctx.fillStyle = `hsla(${p.hue}, 100%, ${p.light}%, ${a * 0.25})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+        if (p.glint) {
+          // Destello en cruz, como una estrellita.
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.2;
+          const r = p.size * 4 * a;
+          ctx.beginPath();
+          ctx.moveTo(p.x - r, p.y); ctx.lineTo(p.x + r, p.y);
+          ctx.moveTo(p.x, p.y - r); ctx.lineTo(p.x, p.y + r);
+          ctx.stroke();
+        }
+      }
+      ctx.globalCompositeOperation = "source-over";
+    }
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+  const add = (s: Partial<Spark> & { x: number; y: number }) =>
+    sparks.push({ vx: 0, vy: 0, life: 1, decay: 0.02, size: 2, hue: 45, light: 70, gravity: 0.03, glint: false, ...s });
+  return {
+    burst: (x: number, y: number, n: number, power: number, hues: number[]) => {
+      for (let i = 0; i < n; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = (0.4 + Math.random()) * power;
+        add({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, hue: hues[i % hues.length], light: 65 + Math.random() * 25, size: 1 + Math.random() * 2.2, decay: 0.012 + Math.random() * 0.014, glint: Math.random() < 0.25 });
+      }
+    },
+    trail: (x: number, y: number) => {
+      for (let i = 0; i < 3; i++) {
+        add({ x: x + (Math.random() - 0.5) * 8, y: y + (Math.random() - 0.5) * 8, vx: (Math.random() - 0.5) * 0.8, vy: Math.random() * 0.6, hue: 40 + Math.random() * 20, light: 70 + Math.random() * 25, size: 0.8 + Math.random() * 1.8, decay: 0.018 + Math.random() * 0.02, glint: Math.random() < 0.2 });
+      }
+    },
+    stop: () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", resize);
+    },
+  };
+};
+
+/** Dónde queda un punto del lienzo del árbol en la pantalla (el dibujo va abajo y centrado). */
+const treePoint = (el: HTMLElement, x: number, y: number) => {
+  const r = el.getBoundingClientRect();
+  const [bx, by, bw, bh] = TREE_BOX;
+  const scale = Math.min(r.width / bw, r.height / bh);
+  const offsetX = (r.width - bw * scale) / 2;
+  const offsetY = r.height - bh * scale;
+  return { x: r.left + offsetX + (x - bx) * scale, y: r.top + offsetY + (y - by) * scale };
 };
 
 const FLAKES = Array.from({ length: 46 }, (_, i) => ({
@@ -69,15 +173,18 @@ const FLAKES = Array.from({ length: 46 }, (_, i) => ({
   duration: 7 + ((i * 5) % 8),
   delay: -((i * 2.3) % 10),
   drift: ((i % 5) - 2) * 18,
-  opacity: 0.55 + ((i * 13) % 45) / 100,
+  opacity: 0.5 + ((i * 13) % 45) / 100,
 }));
 
-const STARS = Array.from({ length: 34 }, (_, i) => ({
+const STARS = Array.from({ length: 40 }, (_, i) => ({
   left: (i * 53 + 11) % 100,
-  top: (i * 29 + 5) % 55,
+  top: (i * 29 + 5) % 60,
   size: 1 + (i % 3),
   delay: (i * 0.37) % 3,
 }));
+
+/** 0 noche · 1 aparece Papá Noel · 2 vuela la estrella · 3 árbol encendido · 4 «Feliz Navidad» · 5 mensaje. */
+type Phase = 0 | 1 | 2 | 3 | 4 | 5;
 
 export const ChristmasIntro: React.FC<{ username: string; firstName: string }> = ({ username, firstName }) => {
   const on = useChristmas();
@@ -85,9 +192,15 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const year = christmasIntroYear();
   const [cast, setCast] = useState<Cast | null>(null);
   const [open, setOpen] = useState(false);
-  const [cardIn, setCardIn] = useState(false);
-  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [phase, setPhase] = useState<Phase>(0);
   const asked = useRef(false);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const santaRef = useRef<HTMLDivElement>(null);
+  const starRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const engine = useRef<ReturnType<typeof sparkEngine> | null>(null);
 
   useEffect(() => {
     if (!on || !year || !username || asked.current || !isOnline()) return;
@@ -99,34 +212,125 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
       try { loaded = await loadCast(); } catch { return; }
       if (!alive || !(await seasonApi.claimIntro(year)) || !alive) return;
       setCast(loaded);
+      setPhase(still ? 5 : 0);
       setOpen(true);
     })();
     return () => { alive = false; };
-  }, [on, year, username]);
+  }, [on, year, username, still]);
 
+  const close = useCallback(() => setOpen(false), []);
+
+  // Chispas y tecla Esc mientras está abierta.
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     window.addEventListener("keydown", onKey);
-    // La tarjeta llega cuando Papá Noel ya está junto al árbol.
-    const timer = window.setTimeout(() => setCardIn(true), still ? 0 : 4200);
-    return () => { window.removeEventListener("keydown", onKey); window.clearTimeout(timer); };
-  }, [open, still]);
+    if (!still && canvasRef.current) engine.current = sparkEngine(canvasRef.current);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      engine.current?.stop();
+      engine.current = null;
+    };
+  }, [open, still, close]);
 
-  useEffect(() => { if (cardIn) buttonRef.current?.focus(); }, [cardIn]);
+  // El guion: cada fase lanza la siguiente.
+  useEffect(() => {
+    if (!open || still) return;
+    const timers: number[] = [];
+    const later = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms));
+    let raf = 0;
+
+    if (phase === 0) later(900, () => setPhase(1));
+
+    if (phase === 1) {
+      // Destello donde aparece Papá Noel.
+      const r = santaRef.current?.getBoundingClientRect();
+      if (r) {
+        engine.current?.burst(r.left + r.width / 2, r.top + r.height * 0.55, 90, 5, [45, 50, 0, 200]);
+        engine.current?.burst(r.left + r.width / 2, r.top + r.height * 0.55, 40, 2.2, [50]);
+      }
+      later(1300, () => setPhase(2));
+    }
+
+    if (phase === 2) {
+      // La estrella sale de la mano de Papá Noel y vuela en arco hasta la punta del árbol.
+      const s = santaRef.current?.getBoundingClientRect();
+      const star = starRef.current;
+      if (s && star && treeRef.current) {
+        const from = { x: s.left + s.width * 0.2, y: s.top + s.height * 0.42 };
+        const to = treePoint(treeRef.current, TREE_TOP[0], TREE_TOP[1]);
+        const ctrl = { x: (from.x + to.x) / 2, y: Math.min(from.y, to.y) - window.innerHeight * 0.22 };
+        const duration = 1500;
+        const t0 = performance.now();
+        const step = (now: number) => {
+          const t = Math.min(1, (now - t0) / duration);
+          const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+          const x = (1 - e) * (1 - e) * from.x + 2 * (1 - e) * e * ctrl.x + e * e * to.x;
+          const y = (1 - e) * (1 - e) * from.y + 2 * (1 - e) * e * ctrl.y + e * e * to.y;
+          star.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${e * 540}deg) scale(${0.8 + 0.6 * Math.sin(Math.PI * t)})`;
+          star.style.opacity = "1";
+          engine.current?.trail(x, y);
+          if (t < 1) raf = requestAnimationFrame(step);
+          else {
+            star.style.opacity = "0";
+            engine.current?.burst(to.x, to.y, 120, 5.5, [48, 55, 40, 0]);
+            setPhase(3);
+          }
+        };
+        raf = requestAnimationFrame(step);
+      } else later(300, () => setPhase(3));
+    }
+
+    if (phase === 3) {
+      // Chispitas en cada foquito cuando se prende.
+      if (treeRef.current) {
+        const tree = treeRef.current;
+        BULBS.forEach(([bx, by], i) => later(500 + i * 95, () => {
+          const p = treePoint(tree, bx, by);
+          engine.current?.burst(p.x, p.y, 8, 1.6, [48, 0, 200]);
+        }));
+      }
+      later(2600, () => setPhase(4));
+    }
+
+    if (phase === 4) {
+      // La pluma de chispas recorre «Feliz Navidad» mientras se escribe.
+      const r = titleRef.current?.getBoundingClientRect();
+      if (r) {
+        const duration = 1900;
+        const t0 = performance.now();
+        const step = (now: number) => {
+          const t = Math.min(1, (now - t0) / duration);
+          const x = r.left + r.width * t;
+          const y = r.top + r.height * (0.45 + 0.18 * Math.sin(t * Math.PI * 6));
+          engine.current?.trail(x, y);
+          if (t < 1) raf = requestAnimationFrame(step);
+        };
+        raf = requestAnimationFrame(step);
+      }
+      later(2000, () => setPhase(5));
+    }
+
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      cancelAnimationFrame(raf);
+    };
+  }, [open, still, phase]);
+
+  useEffect(() => { if (phase === 5) buttonRef.current?.focus(); }, [phase]);
 
   if (!open || !cast) return null;
-  const close = () => setOpen(false);
+  const lit = phase >= 3;
 
   return createPortal(
     <div className="fixed inset-0 z-[2147483647] overflow-hidden animate-in fade-in duration-700" role="dialog" aria-modal="true" aria-labelledby="xmas-intro-title">
-      {/* Noche con estrellas. */}
+      {/* Noche con estrellas; se aclara un poco cuando se enciende el árbol. */}
       <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_20%,#1f3a7a_0%,#0e1d4a_45%,#050b24_100%)]" />
+      <div aria-hidden="true" className={`absolute inset-0 bg-[radial-gradient(ellipse_at_50%_70%,rgba(253,224,71,0.18)_0%,rgba(253,224,71,0)_55%)] transition-opacity duration-[1600ms] ${lit ? "opacity-100" : "opacity-0"}`} />
       <div aria-hidden="true" className="absolute inset-0">
         {STARS.map((s, i) => (
           <span key={i} className="xmas-intro-star absolute rounded-full bg-white" style={{ left: `${s.left}%`, top: `${s.top}%`, width: s.size, height: s.size, animationDelay: `${s.delay}s` }} />
         ))}
-        <span className="absolute right-[9%] top-[8%] h-16 w-16 rounded-full bg-[radial-gradient(circle_at_40%_40%,#fffbea_0%,#fde68a_55%,#f59e0b_100%)] opacity-90 shadow-[0_0_60px_20px_rgba(253,230,138,0.25)] sm:h-24 sm:w-24" />
       </div>
 
       {/* Suelo nevado. */}
@@ -134,18 +338,32 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
 
       {/* Personajes. */}
       <div aria-hidden="true" className="absolute inset-x-0 bottom-[11vh] flex items-end justify-center gap-[1vw] px-2">
-        <div className={still ? "" : "xmas-intro-from-left"}>
-          <Character cast={cast} data={cast.snowman} viewBox="540 160 840 820" still={still} className="-mr-[3vw] h-[31vw] w-[31vw] max-h-[300px] max-w-[300px] md:mr-0 md:h-[29vh] md:w-[29vh]" />
+        <div className={still ? "" : `transition-all duration-1000 ease-out ${lit ? "translate-x-0 opacity-100" : "-translate-x-[30vw] opacity-0"}`}>
+          <Character cast={cast} data={cast.snowman} viewBox={SNOWMAN_BOX} still={still} className="-mr-[3vw] h-[31vw] w-[31vw] max-h-[300px] max-w-[300px] md:mr-0 md:h-[29vh] md:w-[29vh]" />
         </div>
-        <div className={still ? "" : "xmas-intro-grow"}>
-          <Character cast={cast} data={cast.tree} viewBox="78 32 434 514" still={still} className="h-[54vw] w-[46vw] max-h-[470px] max-w-[400px] md:h-[45vh] md:w-[38vh]" />
+        <div ref={treeRef} className={`xi-tree relative h-[54vw] w-[46vw] max-h-[470px] max-w-[400px] md:h-[45vh] md:w-[38vh] ${lit ? "xi-lit" : ""}`}>
+          <Character cast={cast} data={cast.tree} viewBox={TREE_BOX.join(" ")} still={still} className="xi-tree-art absolute inset-0" />
+          {/* Foquitos encima del árbol, en sus mismas coordenadas. */}
+          <svg viewBox={TREE_BOX.join(" ")} preserveAspectRatio="xMidYMax meet" className="pointer-events-none absolute inset-0 h-full w-full overflow-visible">
+            {BULBS.map(([x, y], i) => (
+              <circle
+                key={i}
+                cx={x}
+                cy={y}
+                r={7}
+                className="xi-bulb"
+                fill={BULB_COLORS[i % BULB_COLORS.length]}
+                style={{ ["--xi-delay" as string]: `${0.5 + i * 0.095}s`, ["--xi-twinkle" as string]: `${(i * 0.31) % 1.4}s`, color: BULB_COLORS[i % BULB_COLORS.length] }}
+              />
+            ))}
+          </svg>
         </div>
-        <div className={still ? "" : "xmas-intro-walk-in"}>
-          <Character cast={cast} data={cast.santa} viewBox="79 61 361 387" still={still} speed={0.8} className="-ml-[3vw] h-[35vw] w-[33vw] max-h-[330px] max-w-[310px] md:ml-0 md:h-[32vh] md:w-[30vh]" />
+        <div ref={santaRef} className={still || phase >= 1 ? "xi-santa-in" : "opacity-0"}>
+          <Character cast={cast} data={cast.santa} viewBox={SANTA_BOX} still={still} speed={0.8} className="-ml-[3vw] h-[35vw] w-[33vw] max-h-[330px] max-w-[310px] md:ml-0 md:h-[32vh] md:w-[30vh]" />
         </div>
       </div>
 
-      {/* Nieve. */}
+      {/* Nieve y chispas. */}
       {!still && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0">
           {FLAKES.map((f, i) => (
@@ -167,37 +385,46 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
           ))}
         </div>
       )}
+      <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
+      {/* La estrella que lanza Papá Noel. */}
+      <div ref={starRef} aria-hidden="true" className="pointer-events-none fixed left-0 top-0 opacity-0" style={{ filter: "drop-shadow(0 0 10px #fde68a) drop-shadow(0 0 24px #f59e0b)" }}>
+        <svg viewBox="-12 -12 24 24" className="h-9 w-9">
+          <polygon points="0,-11 3,-3.5 11,-3.4 4.8,1.6 7,9.6 0,5 -7,9.6 -4.8,1.6 -11,-3.4 -3,-3.5" fill="#fde047" stroke="#f59e0b" strokeWidth="1.2" strokeLinejoin="round" />
+        </svg>
+      </div>
 
-      {/* Saltar, hasta que llega la tarjeta. */}
-      {!cardIn && (
+      {/* Saltar, hasta que aparece el mensaje. */}
+      {phase < 5 && (
         <button type="button" onClick={close} className="absolute right-4 top-4 z-10 h-10 rounded-xl bg-white/10 px-4 text-sm font-bold text-white ring-1 ring-white/25 backdrop-blur transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/40">
           Saltar
         </button>
       )}
 
-      {/* Tarjeta con el saludo. */}
-      <div className="absolute inset-x-0 top-[5vh] flex justify-center px-4 sm:top-[7vh]">
-        {cardIn && (
-          <div className="w-full max-w-md rounded-3xl border border-white/15 bg-slate-900/55 px-6 py-6 text-center text-white shadow-[0_30px_80px_rgba(0,0,0,0.5)] backdrop-blur-md animate-in fade-in slide-in-from-top-6 duration-700 sm:px-10 sm:py-7">
-            <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 text-white shadow-lg">
-              <TreePine className="h-6 w-6" />
-            </span>
-            <h2 id="xmas-intro-title" className="mt-4 bg-gradient-to-r from-amber-200 via-yellow-100 to-amber-300 bg-clip-text text-[30px] font-black leading-tight tracking-tight text-transparent sm:text-[36px]">
-              ¡Feliz Navidad{firstName ? `, ${firstName}` : ""}!
-            </h2>
-            <p className="mx-auto mt-3 max-w-sm text-[14.5px] leading-relaxed text-slate-200">
-              Gracias por su trabajo de cada día. Que esta Navidad llegue con paz, salud y alegría para usted.
-            </p>
-            <button
-              ref={buttonRef}
-              type="button"
-              onClick={close}
-              className="mt-6 inline-flex h-11 items-center justify-center rounded-xl bg-teal-600 px-8 text-sm font-bold text-white shadow-lg transition-colors hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-300/50"
-            >
-              ¡Gracias!
-            </button>
-          </div>
-        )}
+      {/* El saludo, escrito en el cielo. */}
+      <div className="absolute inset-x-0 top-[6vh] flex flex-col items-center px-4 text-center sm:top-[7vh]">
+        <h2
+          id="xmas-intro-title"
+          ref={titleRef}
+          className={`xi-title ${phase >= 4 ? "xi-title-in" : ""}`}
+          style={{ fontFamily: '"Great Vibes", "Brush Script MT", cursive' }}
+        >
+          Feliz Navidad
+        </h2>
+        <div className={`transition-all duration-700 ${phase >= 5 ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-3 opacity-0"}`}>
+          {firstName && <p className="mt-1 text-[15px] font-bold uppercase tracking-[0.35em] text-amber-100 sm:text-[17px]">{firstName}</p>}
+          <p className="mx-auto mt-3 max-w-md text-[15px] leading-relaxed text-slate-100 [text-shadow:0_2px_12px_rgba(2,6,23,0.9)] sm:text-[16px]">
+            Gracias por su trabajo de cada día. Que esta Navidad llegue con paz, salud y alegría para usted.
+          </p>
+          <button
+            ref={buttonRef}
+            type="button"
+            onClick={close}
+            tabIndex={phase >= 5 ? 0 : -1}
+            className="mt-6 inline-flex h-11 items-center justify-center rounded-full bg-teal-600 px-9 text-sm font-bold text-white shadow-[0_8px_30px_rgba(20,184,166,0.45)] transition-colors hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-300/50"
+          >
+            ¡Gracias!
+          </button>
+        </div>
       </div>
     </div>,
     document.body,
