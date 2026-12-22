@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Snowflake } from "lucide-react";
+import { PartyPopper, Snowflake } from "lucide-react";
+import { createPortal } from "react-dom";
 import { fireworksSeen, fireworksYear, isSeasonOn, markFireworksSeen, seasonStore } from "../services/christmasSeason";
 import { useIsDesktop } from "./ui/useIsDesktop";
 
@@ -119,111 +120,227 @@ export const WithSantaHat: React.FC<{ size: number; children: React.ReactNode }>
   );
 };
 
-const FIREWORK_COLORS = ["#ef4444", "#f59e0b", "#facc15", "#22c55e", "#38bdf8", "#a855f7", "#ec4899", "#14b8a6"];
-/** Cuándo sale cada cohete (segundos desde el inicio). */
-const LAUNCHES = [0, 0.45, 0.9, 1.3, 1.75, 2.2, 2.6, 3.1, 3.5];
-const FIREWORKS_SECONDS = 6;
+/* ---------------------------------------------------------------- Año Nuevo */
 
-type Particle = { x: number; y: number; vx: number; vy: number; life: number; color: string };
-type Rocket = { x: number; y: number; vy: number; targetY: number; color: string; done: boolean };
+/** Tonos de los fuegos (HSL): rojo, naranja, dorado, verde, celeste, azul, violeta, rosado. */
+const FIREWORK_HUES = [0, 28, 45, 130, 190, 215, 275, 320];
+
+type Spark = {
+  x: number; y: number; vx: number; vy: number;
+  life: number; decay: number; hue: number; light: number;
+  size: number; gravity: number; drag: number; flicker: boolean;
+};
+type Shell = { x: number; y: number; vx: number; vy: number; targetY: number; hue: number; kind: "peony" | "ring" | "willow" | "strobe" };
 
 /**
- * Fuegos artificiales de Año Nuevo en Inicio (pedido del usuario del 2026-12-22): unos segundos,
- * la primera vez que cada usuario entra desde el 31 de diciembre hasta que acaba la temporada, para
- * que no se los pierda quien entra recién el 2 o el 5. Se recuerda en este equipo que ya los vio.
- * No tapan nada (`pointer-events: none`) y no salen si el equipo pide menos movimiento.
+ * Dibuja fuegos artificiales en un lienzo hasta que se llama a la función que devuelve. Cohetes que
+ * suben dejando chispas y revientan de cuatro formas: esfera de color, anillo, lluvia dorada que cae
+ * despacio y destellos blancos que titilan. Las chispas nacen blancas (calientes) y toman su color.
  */
-export const NewYearFireworks: React.FC<{ username: string }> = ({ username }) => {
+const runFireworks = (canvas: HTMLCanvasElement, opts: { launchUntil: number }) => {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return () => {};
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const resize = () => {
+    canvas.width = window.innerWidth * dpr;
+    canvas.height = window.innerHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener("resize", resize);
+  const W = () => window.innerWidth, H = () => window.innerHeight;
+  const k = Math.min(1.15, W() / 1000) * 0.55 + 0.5; // tamaño: más chico en el celular
+  const shells: Shell[] = [];
+  const sparks: Spark[] = [];
+  const kinds: Shell["kind"][] = ["peony", "peony", "ring", "willow", "peony", "strobe", "ring", "willow"];
+  let nextLaunch = 150;
+  let launches = 0;
+  const start = performance.now();
+  let frame = 0;
+
+  const launch = () => {
+    // A los costados, donde no los tapa la tarjeta del saludo (y de vez en cuando arriba al centro).
+    const side = launches % 5 === 4 ? 0.5 + (Math.random() - 0.5) * 0.2 : launches % 2 ? 0.08 + Math.random() * 0.28 : 0.64 + Math.random() * 0.28;
+    const x = W() * side;
+    shells.push({
+      x, y: H() + 8,
+      vx: (Math.random() - 0.5) * 0.8,
+      vy: -(11 + Math.random() * 3.5) * Math.max(0.8, H() / 860),
+      targetY: H() * (launches % 5 === 4 ? 0.08 + Math.random() * 0.06 : 0.14 + Math.random() * 0.34),
+      hue: FIREWORK_HUES[Math.floor(Math.random() * FIREWORK_HUES.length)],
+      kind: kinds[launches % kinds.length],
+    });
+    launches++;
+  };
+
+  const explode = (s: Shell) => {
+    const add = (spark: Partial<Spark> & { vx: number; vy: number }) =>
+      sparks.push({ x: s.x, y: s.y, life: 1, decay: 0.012, hue: s.hue, light: 60, size: 1.6 * k, gravity: 0.035, drag: 0.982, flicker: false, ...spark });
+    if (s.kind === "ring") {
+      const n = Math.round(64 * k + 16);
+      const speed = 4.2 * k + 1;
+      for (let i = 0; i < n; i++) {
+        const a = (Math.PI * 2 * i) / n;
+        add({ vx: Math.cos(a) * speed, vy: Math.sin(a) * speed * 0.85, decay: 0.014 });
+      }
+      for (let i = 0; i < n / 2; i++) {
+        const a = Math.random() * Math.PI * 2, sp = Math.random() * 1.4 * k;
+        add({ vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, hue: (s.hue + 40) % 360, decay: 0.02 });
+      }
+    } else if (s.kind === "willow") {
+      const n = Math.round(90 * k + 20);
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, sp = Math.sqrt(Math.random()) * 3.6 * k + 0.4;
+        add({ vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, hue: 42, light: 62, decay: 0.0065 + Math.random() * 0.003, gravity: 0.045, drag: 0.972, size: 1.3 * k });
+      }
+    } else if (s.kind === "strobe") {
+      const n = Math.round(70 * k + 16);
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, sp = Math.sqrt(Math.random()) * 4.4 * k + 0.6;
+        add({ vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, hue: 0, light: 100, decay: 0.01, flicker: true, size: 1.5 * k });
+      }
+    } else {
+      const n = Math.round(110 * k + 24);
+      const second = (s.hue + 150) % 360;
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, sp = Math.sqrt(Math.random()) * 5 * k + 0.5;
+        add({ vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, hue: Math.random() < 0.8 ? s.hue : second, decay: 0.011 + Math.random() * 0.006 });
+      }
+    }
+    // Destello del estallido.
+    sparks.push({ x: s.x, y: s.y, vx: 0, vy: 0, life: 0.8, decay: 0.12, hue: s.hue, light: 90, size: 6 * k, gravity: 0, drag: 1, flicker: false });
+  };
+
+  const tick = (now: number) => {
+    const elapsed = now - start;
+    if (elapsed < opts.launchUntil && elapsed >= nextLaunch) {
+      launch();
+      if (Math.random() < 0.3) launch(); // a veces salen dos juntos
+      nextLaunch = elapsed + 320 + Math.random() * 420;
+    }
+    // Borra un poco el cuadro anterior: cada chispa deja su estela.
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = "rgba(0,0,0,0.22)";
+    ctx.fillRect(0, 0, W(), H());
+    ctx.globalCompositeOperation = "lighter";
+
+    for (let i = shells.length - 1; i >= 0; i--) {
+      const s = shells[i];
+      s.x += s.vx;
+      s.y += s.vy;
+      s.vy *= 0.984;
+      // Chispas que deja el cohete al subir.
+      sparks.push({ x: s.x + (Math.random() - 0.5) * 2, y: s.y + 4, vx: (Math.random() - 0.5) * 0.4, vy: 0.6 + Math.random() * 0.6, life: 0.7, decay: 0.045, hue: 38, light: 70, size: 1.1 * k, gravity: 0.02, drag: 0.96, flicker: false });
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "hsl(45, 100%, 88%)";
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 2.3 * k + 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      if (s.y <= s.targetY || s.vy > -1.8) {
+        explode(s);
+        shells.splice(i, 1);
+      }
+    }
+
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      p.vx *= p.drag;
+      p.vy = p.vy * p.drag + p.gravity;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.life -= p.decay;
+      if (p.life <= 0) { sparks.splice(i, 1); continue; }
+      if (p.flicker && Math.random() < 0.45) continue;
+      // Nace casi blanca y va tomando su color.
+      const light = p.light >= 90 ? p.light : Math.min(95, p.light + (p.life > 0.85 ? (p.life - 0.85) * 220 : 0));
+      const color = `hsl(${p.hue}, 100%, ${light}%)`;
+      ctx.globalAlpha = Math.min(1, p.life * 1.2) * 0.28;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = Math.min(1, p.life * 1.4);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+  return () => {
+    cancelAnimationFrame(frame);
+    window.removeEventListener("resize", resize);
+  };
+};
+
+/**
+ * Bienvenida al año nuevo (pedido del usuario del 2026-12-22: «un modal dando la bienvenida al
+ * 2027 con un mensaje y los fuegos artificiales»): la pantalla se pone de noche, salen fuegos
+ * artificiales y al centro una tarjeta con el saludo y «¡Gracias!» para cerrarla. Se muestra la
+ * primera vez que cada usuario entra desde el 31 de diciembre hasta que acaba la temporada (no solo
+ * el 31 y el 1, para que no se la pierda quien entra el 2 o el 5); se recuerda en este equipo. Si el
+ * equipo pide menos movimiento, sale la tarjeta sin fuegos.
+ */
+export const NewYearFireworks: React.FC<{ username: string; firstName: string }> = ({ username, firstName }) => {
   const on = useChristmas();
   const reduced = useReducedMotion();
   const year = fireworksYear();
   const [show, setShow] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!on || reduced || !year || !username || fireworksSeen(username, year)) return;
+    if (!on || !year || !username || fireworksSeen(username, year)) return;
     markFireworksSeen(username, year);
     setShow(true);
-  }, [on, reduced, year, username]);
+  }, [on, year, username]);
 
   useEffect(() => {
     if (!show) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext("2d");
-    if (!canvas || !ctx) { setShow(false); return; }
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const resize = () => {
-      canvas.width = window.innerWidth * dpr;
-      canvas.height = window.innerHeight * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    resize();
-    window.addEventListener("resize", resize);
-    const w = () => window.innerWidth, h = () => window.innerHeight;
-    const scale = Math.min(1, w() / 900) * 0.6 + 0.4; // más pequeños en el celular
-    const rockets: Rocket[] = [];
-    const particles: Particle[] = [];
-    let launched = 0;
-    const start = performance.now();
-    let frame = 0;
-    const burst = (r: Rocket) => {
-      const count = Math.round(70 * scale);
-      for (let i = 0; i < count; i++) {
-        const angle = (Math.PI * 2 * i) / count + Math.random() * 0.2;
-        const speed = (1.6 + Math.random() * 2.8) * scale;
-        const color = Math.random() < 0.7 ? r.color : FIREWORK_COLORS[Math.floor(Math.random() * FIREWORK_COLORS.length)];
-        particles.push({ x: r.x, y: r.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: 1, color });
-      }
-    };
-    const tick = (now: number) => {
-      const t = (now - start) / 1000;
-      while (launched < LAUNCHES.length && t >= LAUNCHES[launched]) {
-        rockets.push({
-          x: w() * (0.15 + Math.random() * 0.7),
-          y: h(),
-          vy: -(9 + Math.random() * 3) * (h() / 800),
-          targetY: h() * (0.15 + Math.random() * 0.3),
-          color: FIREWORK_COLORS[launched % FIREWORK_COLORS.length],
-          done: false,
-        });
-        launched++;
-      }
-      ctx.clearRect(0, 0, w(), h());
-      for (const r of rockets) {
-        if (r.done) continue;
-        r.y += r.vy;
-        r.vy *= 0.985;
-        ctx.fillStyle = r.color;
-        ctx.beginPath();
-        ctx.arc(r.x, r.y, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-        if (r.y <= r.targetY || r.vy > -1.5) { r.done = true; burst(r); }
-      }
-      for (const p of particles) {
-        if (p.life <= 0) continue;
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vx *= 0.985;
-        p.vy = p.vy * 0.985 + 0.045;
-        p.life -= 0.011;
-        ctx.globalAlpha = Math.max(0, p.life);
-        ctx.fillStyle = p.color;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 2 * scale + 0.6, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      const alive = rockets.some((r) => !r.done) || particles.some((p) => p.life > 0);
-      if (t < FIREWORKS_SECONDS || alive) frame = requestAnimationFrame(tick);
-      else setShow(false);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("resize", resize);
-    };
-  }, [show]);
+    buttonRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setShow(false); };
+    window.addEventListener("keydown", onKey);
+    // Los cohetes dejan de salir al minuto, para no gastar batería si la ventana queda abierta.
+    const stop = !reduced && canvasRef.current ? runFireworks(canvasRef.current, { launchUntil: 60000 }) : () => {};
+    return () => { stop(); window.removeEventListener("keydown", onKey); };
+  }, [show, reduced]);
 
   if (!show) return null;
-  return <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none fixed inset-0 z-[950] h-full w-full" />;
+  return createPortal(
+    <div className="fixed inset-0 z-[2147483647] flex items-center justify-center p-4 animate-in fade-in duration-500" onClick={() => setShow(false)}>
+      {/* La noche: los fuegos se ven bien sobre un cielo oscuro. */}
+      <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_25%,#1e2a5a_0%,#0b1130_45%,#020617_100%)] opacity-[0.94]" />
+      <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-year-title"
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md rounded-3xl border border-white/15 bg-slate-900/60 px-6 py-8 text-center text-white shadow-[0_30px_80px_rgba(0,0,0,0.55)] backdrop-blur-md animate-in zoom-in-95 fade-in duration-700 sm:px-10"
+      >
+        <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-amber-300 to-orange-500 text-white shadow-lg">
+          <PartyPopper className="h-7 w-7" />
+        </span>
+        <p className="mt-5 text-[13px] font-bold uppercase tracking-[0.2em] text-amber-200">Bienvenido</p>
+        <h2 id="new-year-title" className="mt-1 bg-gradient-to-r from-amber-200 via-yellow-100 to-amber-300 bg-clip-text text-[52px] font-black leading-none tracking-tight text-transparent sm:text-[64px]">
+          {year}
+        </h2>
+        <p className="mt-4 text-[20px] font-black leading-snug sm:text-[22px]">¡Feliz Año Nuevo{firstName ? `, ${firstName}` : ""}!</p>
+        <p className="mx-auto mt-3 max-w-sm text-[14.5px] leading-relaxed text-slate-200">
+          Gracias por su trabajo de cada día. Que este {year} llegue con salud, unión y muchos logros para usted.
+        </p>
+        <button
+          ref={buttonRef}
+          type="button"
+          onClick={() => setShow(false)}
+          className="mt-7 inline-flex h-11 items-center justify-center rounded-xl bg-teal-600 px-8 text-sm font-bold text-white shadow-lg transition-colors hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-300/50"
+        >
+          ¡Gracias!
+        </button>
+      </div>
+    </div>,
+    document.body,
+  );
 };
