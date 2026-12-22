@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
+import { Snowflake } from "lucide-react";
 import { isSeasonOn, seasonStore } from "../services/christmasSeason";
 import { useIsDesktop } from "./ui/useIsDesktop";
 
@@ -34,30 +35,33 @@ export const ChristmasSnow: React.FC = () => {
   const isDesktop = useIsDesktop();
   const reduced = useReducedMotion();
   if (!on || reduced) return null;
-  const count = isDesktop ? 28 : 12;
+  const count = isDesktop ? 56 : 22;
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-[900] overflow-hidden">
       {Array.from({ length: count }, (_, i) => {
         // Valores fijos por copo (no al azar), para que no salten al volver a dibujar la pantalla.
         const left = (i * 37 + 11) % 100;
-        const size = 4 + ((i * 7) % 6);
-        const duration = 14 + ((i * 5) % 12);
+        const crystal = i % 3 === 0; // uno de cada tres, con forma de copo de nieve
+        const size = crystal ? 15 + ((i * 7) % 9) : 6 + ((i * 7) % 7);
+        const duration = 12 + ((i * 5) % 12);
         const delay = -((i * 3.7) % duration);
-        const drift = ((i % 5) - 2) * 18;
+        const drift = ((i % 5) - 2) * 22;
         return (
           <span
             key={i}
-            className="xmas-flake"
+            className={crystal ? "xmas-flake xmas-flake--crystal" : "xmas-flake"}
             style={{
               left: `${left}%`,
               width: size,
               height: size,
               animationDuration: `${duration}s`,
               animationDelay: `${delay}s`,
-              opacity: 0.55 + ((i * 13) % 35) / 100,
+              opacity: 0.75 + ((i * 13) % 25) / 100,
               ["--xmas-drift" as string]: `${drift}px`,
             }}
-          />
+          >
+            {crystal && <Snowflake className="h-full w-full" strokeWidth={2.4} />}
+          </span>
         );
       })}
     </div>
