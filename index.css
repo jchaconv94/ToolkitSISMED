@@ -179,12 +179,23 @@ body {
   position: absolute;
   top: -12px;
   border-radius: 9999px;
-  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #e0f2fe 45%, #94a3b8 100%);
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #e0f2fe 40%, #7dd3fc 75%, #60a5fa 100%);
+  box-shadow: 0 0 4px rgba(56, 189, 248, 0.55);
   animation-name: xmas-fall;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
   will-change: transform;
 }
+/* Copos con forma de cristal: celestes, para que se vean sobre el fondo claro y sobre el lateral oscuro. */
+.xmas-flake--crystal {
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  color: #38bdf8;
+  filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.9));
+}
+.xmas-flake--crystal > svg { animation: xmas-spin 9s linear infinite; }
+@keyframes xmas-spin { to { transform: rotate(360deg); } }
 @keyframes xmas-fall {
   0% { transform: translate3d(0, -12px, 0); }
   50% { transform: translate3d(var(--xmas-drift, 0px), 52vh, 0); }
