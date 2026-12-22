@@ -173,3 +173,35 @@ body {
   20%, 60% { transform: translateX(-8px); }
   40%, 80% { transform: translateX(8px); }
 }
+
+/* Temporada navideña (components/ChristmasDecor.tsx): nieve y luces de la guirnalda. */
+.xmas-flake {
+  position: absolute;
+  top: -12px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #e0f2fe 45%, #94a3b8 100%);
+  animation-name: xmas-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+@keyframes xmas-fall {
+  0% { transform: translate3d(0, -12px, 0); }
+  50% { transform: translate3d(var(--xmas-drift, 0px), 52vh, 0); }
+  100% { transform: translate3d(0, 105vh, 0); }
+}
+.xmas-bulb {
+  display: block;
+  width: 5px;
+  height: 7px;
+  border-radius: 9999px;
+  box-shadow: 0 0 4px currentColor;
+  animation: xmas-twinkle 2.4s ease-in-out infinite;
+}
+@keyframes xmas-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xmas-bulb { animation: none; }
+}

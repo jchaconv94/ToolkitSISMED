@@ -42,6 +42,8 @@ import { useOnline } from './components/ui/useOnline';
 import { isOnline } from './services/connectivity';
 import { warmOfflineCopies } from './services/offlineWarmup';
 import { BrandBootScreen, BrandLogo } from './components/ui/BrandLogo';
+import { ChristmasGarland, ChristmasSnow, WithSantaHat } from './components/ChristmasDecor';
+import { seasonApi } from './services/christmasSeason';
 import { UserProfile } from './components/UserProfile';
 import { showWelcomeToast } from './components/WelcomeToast';
 import { RedistributionModule } from './components/RedistributionModule';
@@ -126,6 +128,8 @@ const AuthenticatedApp: React.FC = () => {
     // Con internet, se dejan guardadas por detrás las copias que usan las herramientas sin internet.
     const hasOfflineTool = Boolean(user) && NAV_SECTIONS.some(section => section.items.some(item => item.offline && hasPermission(item.module)));
     useEffect(() => { if (isAuthenticated && online && hasOfflineTool) void warmOfflineCopies(); }, [isAuthenticated, online, hasOfflineTool]);
+    // Temporada navideña: se lee al iniciar sesión (sin internet, la última copia).
+    useEffect(() => { if (isAuthenticated && online) void seasonApi.refresh(); }, [isAuthenticated, online]);
 
     // Cada herramienta que se abre suma para «Accesos frecuentes» de Inicio (en el navegador).
     useEffect(() => {
@@ -300,9 +304,11 @@ const AuthenticatedApp: React.FC = () => {
                 <div aria-hidden="true" onClick={() => setIsSidebarCollapsed(true)} className="fixed inset-0 z-[100001] hidden bg-slate-900/30 md:block lg:hidden" />
             )}
 
+            <ChristmasSnow />
             <div className="flex-1 flex flex-col h-[100dvh] overflow-hidden relative">
                 {/* Cabecera: miga de pan, acciones del módulo y el usuario */}
                 <header className="sticky top-0 z-[1000] flex h-14 shrink-0 items-center gap-x-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-sm sm:px-6 md:h-16 lg:px-8">
+                    <ChristmasGarland />
                     {/* Teléfono, en Inicio: la marca; con una sección abierta, su nombre y la flecha. */}
                     {currentView === 'HOME' && (
                         <div className="flex min-w-0 items-center gap-2 md:hidden">
@@ -324,7 +330,7 @@ const AuthenticatedApp: React.FC = () => {
                                 </>
                             ) : (
                                 <h2 className="flex items-center">
-                                    <BrandLogo size={16} tone="light" />
+                                    <WithSantaHat size={21}><BrandLogo size={16} tone="light" /></WithSantaHat>
                                 </h2>
                             )}
                         </div>

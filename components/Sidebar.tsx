@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AppModule } from '../types';
 import { BrandLogo, BrandMark } from './ui/BrandLogo';
+import { WithSantaHat } from './ChristmasDecor';
 import { NavItem, NavSection, NavTint, visibleNavSections } from './navigation';
 
 /**
@@ -182,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             isCollapsed ? 'mx-auto justify-center px-1' : 'mx-3 px-2'
           }`}
         >
-          {isCollapsed || !labelsShown ? <BrandMark size={34} tone="dark" animation="hover" /> : <span className={labelFade}><BrandLogo size={16} tone="dark" animation="hover" /></span>}
+          {isCollapsed || !labelsShown ? <WithSantaHat size={34}><BrandMark size={34} tone="dark" animation="hover" /></WithSantaHat> : <span className={labelFade}><WithSantaHat size={21}><BrandLogo size={16} tone="dark" animation="hover" /></WithSantaHat></span>}
         </button>
       </div>
 
