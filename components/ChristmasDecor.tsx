@@ -98,15 +98,17 @@ export const WithSantaHat: React.FC<{ size: number; children: React.ReactNode }>
         <svg
           aria-hidden="true"
           viewBox="0 0 48 40"
-          width={size * 0.78}
-          height={size * 0.65}
+          width={size * 0.62}
+          height={size * 0.62 * (40 / 48)}
           className="pointer-events-none absolute"
-          style={{ left: -size * 0.24, top: -size * 0.42, transform: "scaleX(-1) rotate(-20deg)" }}
+          // Sentado sobre el cuadro de arriba a la izquierda, con la punta caída hacia la izquierda.
+          style={{ left: -size * 0.08, top: -size * 0.29, transform: "rotate(-8deg)" }}
         >
-          <path d="M7 30 C10 15 21 5 37 7 C33 13 31 21 33 30 Z" fill="#dc2626" />
-          <path d="M37 7 C33 13 31 21 33 30 L28 30 C28 20 31 12 37 7 Z" fill="#b91c1c" />
-          <rect x="3" y="26" width="34" height="9" rx="4.5" fill="#ffffff" stroke="#e2e8f0" strokeWidth="1" />
-          <circle cx="39" cy="7" r="5" fill="#ffffff" stroke="#e2e8f0" strokeWidth="1" />
+          <path d="M11 30 C12 18 18 6 28 5 C36 5 40 16 40 30 Z" fill="#dc2626" />
+          <path d="M32 6 C37 9 40 18 40 30 L35 30 C35 19 34 11 30 7 Z" fill="#b91c1c" />
+          <path d="M28 5 C19 3 10 7 7 15 L11.5 16.5 C13 11 19 9 26 10 Z" fill="#dc2626" />
+          <rect x="7" y="26" width="37" height="9" rx="4.5" fill="#ffffff" stroke="#e2e8f0" strokeWidth="1" />
+          <circle cx="7.5" cy="16" r="5" fill="#ffffff" stroke="#e2e8f0" strokeWidth="1" />
         </svg>
       )}
     </span>
