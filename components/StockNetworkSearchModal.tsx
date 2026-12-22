@@ -16,6 +16,8 @@ import {
   buildProductIndex,
   countPharmaciesInResults,
   exactProductMatch,
+  identifyQuery,
+  QUERY_KIND_LABEL,
   searchNetworkStock,
   searchNetworkStockByProduct,
   matchLabel,
@@ -253,7 +255,10 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
       guardarReciente(initialProduct);
     } else if (initialQuery.trim()) {
       setTerm(initialQuery);
-      setConsultaLibre(initialQuery);
+      // Un código, lote o registro escrito entero y de un solo producto se abre como elegido.
+      const exacto = exactProductMatch(indice, initialQuery);
+      if (exacto) setElegido(exacto);
+      else setConsultaLibre(initialQuery);
     }
     // Solo al abrir: después manda lo que se escriba en el propio diálogo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -302,6 +307,9 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
         : nombre(a).localeCompare(nombre(b)),
     );
   }, [consultaLibre, elegido, rows, orden, facilities]);
+
+  // Qué es lo buscado con Intro: lote, registro sanitario, código SISMED o SIGA, o el nombre.
+  const identificado = useMemo(() => (consultaLibre ? identifyQuery(resultados, consultaLibre) : null), [consultaLibre, resultados]);
 
   const totalUnidades = useMemo(
     () => resultados.reduce((suma, fila) => suma + fila.total, 0),
@@ -558,8 +566,19 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
+                    {identificado && !elegido && (
+                      <span className="mb-1.5 inline-block rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-800">
+                        {QUERY_KIND_LABEL[identificado.kind]}: <span className="font-mono">{consultaLibre.trim()}</span>
+                      </span>
+                    )}
                     <p className="text-[15px] font-black leading-snug text-slate-900">
-                      {elegido ? elegido.producto || elegido.key : `Resultados de «${consultaLibre}»`}
+                      {elegido
+                        ? elegido.producto || elegido.key
+                        : identificado && identificado.products.length === 1
+                          ? identificado.products[0]
+                          : identificado && identificado.products.length > 1
+                            ? `${identificado.products.length} medicamentos`
+                            : `Resultados de «${consultaLibre}»`}
                     </p>
                     {elegido?.codigoSismed && (
                       <span className="mt-1 inline-block rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-600">

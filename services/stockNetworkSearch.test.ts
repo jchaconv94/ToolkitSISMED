@@ -8,6 +8,7 @@ import {
   searchNetworkStock,
   searchNetworkStockByProduct,
   stockRowMatches,
+  identifyQuery,
   matchLabel,
   suggestLotsAndRegistries,
   suggestProducts,
@@ -319,5 +320,24 @@ describe("buscar por lote y por registro sanitario (región y UNGET)", () => {
   it("con Intro sin elegir, lo escrito también busca en el lote y el registro", () => {
     expect(stockRowMatches(filas[3], "80250101")).toBe(true);
     expect(stockRowMatches(filas[3], "ee11426")).toBe(true);
+  });
+});
+
+describe("identificar lo buscado con Intro", () => {
+  const filas = [
+    fila({ ALMCOD: "030S05", Lote: "6J8597M", Reg_Sanitario: "SIN_REG_SAN", ID_Producto: "11369", Saldo: "69" }),
+    fila({ ALMCOD: "06502F01", Lote: "6J8597M", Reg_Sanitario: "SIN_REG_SAN", ID_Producto: "11369", Saldo: "11" }),
+    fila({ ALMCOD: "06502F01", Lote: "A1", Reg_Sanitario: "EE-11426", ID_Producto: "01522", CODIGO_SIG: "583100320002", Nombre: "CAPTOPRIL 25 mg" }),
+  ];
+  const ident = (t: string) => identifyQuery(searchNetworkStock(filas, t), t);
+
+  it("dice si es un lote, un registro sanitario, un código SISMED o SIGA, o el nombre", () => {
+    expect(ident("6J8597M")).toEqual({ kind: "lote", products: ["JERINGA DESCARTABLE 20 mL CON AGUJA 21 G"] });
+    expect(ident("ee11426").kind).toBe("rs");
+    expect(ident("01522").kind).toBe("sismed");
+    expect(ident("583100320002").kind).toBe("siga");
+    expect(ident("captopril").kind).toBe("nombre");
+    // A medias también se reconoce: un trozo del lote.
+    expect(ident("6J859").kind).toBe("lote");
   });
 });
