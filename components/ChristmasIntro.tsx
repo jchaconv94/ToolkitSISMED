@@ -19,7 +19,7 @@ import { createChristmasSound, type ChristmasSound } from "./christmasSound";
  *   3. El trineo con los renos pasa por detrás, a la altura del título, y «Feliz Navidad» se va
  *      escribiendo detrás de él a medida que avanza (idea del usuario). Sin recuadro (el usuario
  *      no quería «un cuadrado»). Luego salen el nombre, el mensaje y «¡Gracias!».
- *   4. Con sonido (pedido del usuario), generado en el navegador: `components/christmasSound.ts`.
+ *   4. Con música (pedido del usuario), sola y limpia: `components/christmasSound.ts`.
  * Una sola vez por usuario y por Navidad, guardado en Supabase al abrirse la caja
  * (`seasonApi.introSeen` / `markIntroSeen`: si sale de Inicio sin abrirla, la verá la próxima vez),
  * con la temporada encendida y hasta el 30 de diciembre (desde el 31 sale la bienvenida de Año Nuevo).
@@ -383,25 +383,27 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
       if (year) void seasonApi.markIntroSeen(year);
       const r = giftRef.current?.getBoundingClientRect();
       giftSpot.current = r ? { x: r.left + r.width / 2, y: r.top + r.height * 0.45 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-      sound.current?.chime();
-      // La tapa salta hacia el cuadro 38 (unos 0,3 s) y empiezan a subir los adornos.
+      // La música empieza con la caja (su arpa acompaña la apertura).
+      sound.current?.melody();
+      // La tapa salta hacia el cuadro 38 (unos 0,3 s): suben los adornos y, a la vez, llega la
+      // noche y sale el árbol (el usuario: «inmediatamente el árbol tiene que salir juntamente
+      // con los regalos de la caja»).
       later(260, () => {
         const p = giftSpot.current!;
         setLidUp(true);
         engine.current?.burst(p.x, p.y, 70, 7, [48, 55, 0, 140, 200, 330]);
         engine.current?.burst(p.x, p.y, 50, 2.4, [50]);
+        setPhase(2);
       });
-      // Se deja ver un momento cómo salen los adornos antes de que llegue la noche.
-      later(1300, () => setPhase(2));
     }
 
     if (phase === 2) {
-      // La caja se deshace en luz y de ella baja un cometa hasta la nieve: ahí se arma el árbol
-      // (el usuario: «de la caja… también sale el árbol»; la caja no debe quedar encima del árbol).
+      // De la caja abierta baja un cometa hasta la nieve y ahí se arma el árbol, mientras los
+      // adornos siguen subiendo; luego la caja se deshace en luz (`xi-gift-gone`): no queda
+      // encima del árbol.
       const from = giftSpot.current!;
-      engine.current?.burst(from.x, from.y, 90, 6, [48, 55, 0, 140, 330]);
       const COMET_MS = 650;
-      later(200, () => {
+      later(60, () => {
         const start = performance.now();
         const fly = (now: number) => {
           const r = treeRef.current?.getBoundingClientRect();
@@ -417,18 +419,15 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
           if (t < 1) raf = requestAnimationFrame(fly);
           else {
             engine.current?.burst(to.x, to.y, 70, 4.5, [48, 55, 0, 140]);
-            sound.current?.twinkle();
             setTreeOn(true);
           }
         };
         raf = requestAnimationFrame(fly);
       });
-      // Suena la cajita musical; llegan Papá Noel y el muñeco en un destello.
-      later(500, () => sound.current?.melody());
+      // Llegan Papá Noel y el muñeco en un destello.
       const flash = (el: HTMLElement | null) => {
         const r = el?.getBoundingClientRect();
         if (r) engine.current?.burst(r.left + r.width / 2, r.top + r.height * 0.55, 80, 4.2, [48, 0, 50, 200]);
-        sound.current?.twinkle();
       };
       later(1500, () => flash(santaRef.current));
       later(2100, () => flash(snowmanRef.current));
@@ -443,9 +442,7 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
         const t = title.getBoundingClientRect();
         sleigh.style.top = `${t.top + t.height * 0.5 - sleigh.offsetHeight * 0.62}px`;
       }
-      sound.current?.sleighBells(SLEIGH_MS / 1000);
-      let lastTwinkle = 0;
-      const step = (now: number) => {
+      const step = () => {
         const r = sleighRef.current?.getBoundingClientRect();
         const tr = titleRef.current?.getBoundingClientRect();
         if (r && tr && titleRef.current) {
@@ -453,13 +450,7 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
           const edge = r.left + r.width * 0.16;
           const frac = Math.max(0, Math.min(1, (edge - tr.left) / tr.width));
           titleRef.current.style.clipPath = `inset(-30% ${((1 - frac) * 100).toFixed(2)}% -30% -5%)`;
-          if (frac > 0 && frac < 1) {
-            engine.current?.trail(edge, tr.top + tr.height * (0.4 + 0.25 * Math.random()));
-            if (now - lastTwinkle > 160) {
-              lastTwinkle = now;
-              sound.current?.twinkle();
-            }
-          }
+          if (frac > 0 && frac < 1) engine.current?.trail(edge, tr.top + tr.height * (0.4 + 0.25 * Math.random()));
           if (r.right > 0 && r.left < window.innerWidth) engine.current?.trail(r.left + r.width * 0.12, r.top + r.height * 0.72);
         }
         raf = requestAnimationFrame(step);
