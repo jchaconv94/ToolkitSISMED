@@ -8,6 +8,8 @@ import {
   searchNetworkStock,
   searchNetworkStockByProduct,
   stockRowMatches,
+  matchLabel,
+  suggestLotsAndRegistries,
   suggestProducts,
 } from "./stockNetworkSearch";
 
@@ -272,5 +274,50 @@ describe("searchNetworkStockByProduct", () => {
   it("sin producto no devuelve nada", () => {
     expect(searchNetworkStockByProduct(filas, "")).toEqual([]);
     expect(searchNetworkStockByProduct(null, "11369")).toEqual([]);
+  });
+});
+
+describe("buscar por lote y por registro sanitario (región y UNGET)", () => {
+  const filas = [
+    fila({ ALMCOD: "06505F0101", Lote: "837250110", Saldo: "100", Reg_Sanitario: "EE04655", ID_Producto: "00091", Nombre: "ACIDO ACETILSALICILICO 100 mg" }),
+    fila({ ALMCOD: "06519F0101", Lote: "837250110", Saldo: "40", Reg_Sanitario: "EE04655", ID_Producto: "00091", Nombre: "ACIDO ACETILSALICILICO 100 mg" }),
+    fila({ ALMCOD: "06519F0101", Lote: "837250999", Saldo: "15", Reg_Sanitario: "EE04655", ID_Producto: "00091", Nombre: "ACIDO ACETILSALICILICO 100 mg" }),
+    fila({ ALMCOD: "06519F0101", Lote: "80250101", Saldo: "8", Reg_Sanitario: "EE-11426", ID_Producto: "01522", Nombre: "CAPTOPRIL 25 mg" }),
+  ];
+  const indice = buildProductIndex(filas);
+
+  it("sugiere el producto con el lote que coincide, desde 3 caracteres", () => {
+    expect(suggestLotsAndRegistries(indice, "83")).toEqual([]);
+    const s = suggestLotsAndRegistries(indice, "8372501");
+    expect(s.map((p) => [p.codigoSismed, matchLabel(p.match)])).toEqual([
+      ["00091", "Lote 837250110"],
+    ]);
+    // El lote escrito entero va primero que los que solo empiezan igual.
+    expect(suggestLotsAndRegistries(indice, "837250110")[0].match).toEqual({ kind: "lote", value: "837250110" });
+  });
+
+  it("el registro sanitario se encuentra sin importar guiones ni mayúsculas", () => {
+    const s = suggestLotsAndRegistries(indice, "ee11426");
+    expect(s.map((p) => [p.codigoSismed, matchLabel(p.match)])).toEqual([["01522", "R.S. EE-11426"]]);
+  });
+
+  it("al elegir el lote, solo salen las farmacias que tienen ese lote", () => {
+    const lote = suggestLotsAndRegistries(indice, "837250110")[0];
+    const res = searchNetworkStockByProduct(filas, lote.key, lote.match);
+    expect(res.map((r) => [r.almcod, r.total, r.lotes.map((l) => l.lote)])).toEqual([
+      ["06505F0101", 100, ["837250110"]],
+      ["06519F0101", 40, ["837250110"]],
+    ]);
+    // Sin lote, el producto entero (con el otro lote).
+    expect(searchNetworkStockByProduct(filas, lote.key).reduce((a, r) => a + r.total, 0)).toBe(155);
+  });
+
+  it("un lote escrito entero y de un solo producto se abre directo", () => {
+    expect(exactProductMatch(indice, "80250101")?.match).toEqual({ kind: "lote", value: "80250101" });
+  });
+
+  it("con Intro sin elegir, lo escrito también busca en el lote y el registro", () => {
+    expect(stockRowMatches(filas[3], "80250101")).toBe(true);
+    expect(stockRowMatches(filas[3], "ee11426")).toBe(true);
   });
 });

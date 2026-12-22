@@ -126,6 +126,8 @@ import {
   productKeyOf,
   readStockField,
   suggestProducts,
+  suggestLotsAndRegistries,
+  matchLabel,
   type StockProduct,
 } from "../services/stockNetworkSearch";
 import { findRepeatedSheets, sheetEstablishmentKey } from "../services/stockSheetDuplicates";
@@ -3088,7 +3090,8 @@ const SheetSearchModuleContent: React.FC = () => {
   );
   const sheetSearchDeferred = useDeferredValue(sheetSearchTerm);
   const productosSugeridos = useMemo(
-    () => (sheetSearchDeferred.trim().length >= 2 ? suggestProducts(productosDeLaUnget, sheetSearchDeferred, 5) : []),
+    // Medicamentos y, debajo, lotes y registros sanitarios (2026-12-22, pedido del usuario).
+    () => (sheetSearchDeferred.trim().length >= 2 ? [...suggestProducts(productosDeLaUnget, sheetSearchDeferred, 5), ...suggestLotsAndRegistries(productosDeLaUnget, sheetSearchDeferred, 4)] : []),
     [productosDeLaUnget, sheetSearchDeferred],
   );
   const abrirBusquedaEnLaUnget = (seed: { product?: StockProduct; query?: string }, scope: StockSearchScope = "unget") => {
@@ -3116,7 +3119,7 @@ const SheetSearchModuleContent: React.FC = () => {
   );
   const ungetSearchDeferred = useDeferredValue(ungetSearchTerm);
   const productosRegionSugeridos = useMemo(
-    () => (ungetSearchDeferred.trim().length >= 2 ? suggestProducts(productosDeLaRegion, ungetSearchDeferred, 5) : []),
+    () => (ungetSearchDeferred.trim().length >= 2 ? [...suggestProducts(productosDeLaRegion, ungetSearchDeferred, 5), ...suggestLotsAndRegistries(productosDeLaRegion, ungetSearchDeferred, 4)] : []),
     [productosDeLaRegion, ungetSearchDeferred],
   );
   /** UNGET de un código de farmacia, para los resultados de toda la región. */
@@ -4006,7 +4009,11 @@ function processSheet(sheet) {
           String(item.Reg_Sanitario || "")
             .toLowerCase()
             .includes(lowerTerm);
-        if (!matchesSearch) return false;
+        // Lote y registro sanitario también sin guiones ni espacios: «ee11426» encuentra «EE-11426».
+        const compactTerm = lowerTerm.replace(/[^a-z0-9]/g, "");
+        const compactMatch = compactTerm.length >= 3 && [item.Lote, item.Reg_Sanitario].some((v) =>
+          String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "").includes(compactTerm));
+        if (!matchesSearch && !compactMatch) return false;
       }
 
       // 1b. Farmacia: la IPRESS o uno de sus puestos comunales
@@ -5490,8 +5497,8 @@ function processSheet(sheet) {
                 <div className="relative w-full text-slate-800">
                   <input
                     type="text"
-                    placeholder="Buscar UNGET o medicamento…"
-                    aria-label="Buscar UNGET o medicamento"
+                    placeholder="Buscar UNGET, medicamento, lote o registro sanitario…"
+                    aria-label="Buscar UNGET, medicamento, lote o registro sanitario"
                     value={ungetSearchTerm}
                     onChange={(e) => { setUngetSearchTerm(e.target.value); setUngetSuggestOpen(true); }}
                     onFocus={() => setUngetSuggestOpen(true)}
@@ -5552,7 +5559,7 @@ function processSheet(sheet) {
                         ) : (
                           productosRegionSugeridos.map((producto) => (
                             <button
-                              key={producto.key}
+                              key={`${producto.key}|${producto.match?.kind ?? ""}|${producto.match?.value ?? ""}`}
                               type="button"
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() => { setUngetSuggestOpen(false); abrirBusquedaEnLaUnget({ product: producto }, "region"); }}
@@ -5562,8 +5569,9 @@ function processSheet(sheet) {
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-[13px] font-semibold text-slate-800">{producto.producto || producto.codigoSismed}</span>
                                 <span className="block text-[11px] text-slate-400">
+                                  {producto.match && <span className="mr-1.5 rounded bg-amber-50 px-1 py-px font-mono font-bold text-amber-800">{matchLabel(producto.match)}</span>}
                                   {producto.codigoSismed && <span className="font-mono">{producto.codigoSismed} · </span>}
-                                  en {producto.establecimientos} establecimiento{producto.establecimientos === 1 ? "" : "s"}
+                                  {producto.match ? "ver dónde está" : <>en {producto.establecimientos} establecimiento{producto.establecimientos === 1 ? "" : "s"}</>}
                                 </span>
                               </span>
                             </button>
@@ -5592,8 +5600,8 @@ function processSheet(sheet) {
                 <div className="relative w-full text-slate-800">
                   <input
                     type="text"
-                    placeholder="Buscar establecimiento o medicamento…"
-                    aria-label="Buscar establecimiento o medicamento"
+                    placeholder="Buscar establecimiento, medicamento, lote o registro sanitario…"
+                    aria-label="Buscar establecimiento, medicamento, lote o registro sanitario"
                     value={sheetSearchTerm}
                     onChange={(e) => { setSheetSearchTerm(e.target.value); setSheetSuggestOpen(true); }}
                     onFocus={() => setSheetSuggestOpen(true)}
@@ -5685,7 +5693,7 @@ function processSheet(sheet) {
                         ) : (
                           productosSugeridos.map((producto) => (
                             <button
-                              key={producto.key}
+                              key={`${producto.key}|${producto.match?.kind ?? ""}|${producto.match?.value ?? ""}`}
                               type="button"
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() => abrirBusquedaEnLaUnget({ product: producto })}
@@ -5695,8 +5703,9 @@ function processSheet(sheet) {
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-[13px] font-semibold text-slate-800">{producto.producto || producto.codigoSismed}</span>
                                 <span className="block text-[11px] text-slate-400">
+                                  {producto.match && <span className="mr-1.5 rounded bg-amber-50 px-1 py-px font-mono font-bold text-amber-800">{matchLabel(producto.match)}</span>}
                                   {producto.codigoSismed && <span className="font-mono">{producto.codigoSismed} · </span>}
-                                  en {producto.establecimientos} establecimiento{producto.establecimientos === 1 ? "" : "s"}
+                                  {producto.match ? "ver dónde está" : <>en {producto.establecimientos} establecimiento{producto.establecimientos === 1 ? "" : "s"}</>}
                                 </span>
                               </span>
                             </button>
@@ -5725,7 +5734,7 @@ function processSheet(sheet) {
                 <div className="relative w-full text-slate-800">
                   <input
                     type="text"
-                    placeholder="Buscar medicamento en esta hoja..."
+                    placeholder="Buscar medicamento, lote o registro sanitario..."
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="w-full pl-10 pr-10 py-2.5 bg-slate-50/85 md:bg-white border border-slate-200 hover:border-slate-300 focus:bg-white focus:border-teal-500 rounded-xl text-sm transition-all focus:outline-none focus:ring-4 focus:ring-teal-500/10 placeholder:text-slate-450 shadow-2xs font-medium text-slate-800"
@@ -6846,7 +6855,7 @@ function processSheet(sheet) {
               <div className="relative w-full sm:max-w-xl group">
                 <input
                   type="text"
-                  placeholder="Buscar medicamento en esta hoja..."
+                  placeholder="Buscar medicamento, lote o registro sanitario..."
                   value={stockModalSearchTerm}
                   onChange={(e) => setStockModalSearchTerm(e.target.value)}
                   className="w-full pl-10 pr-10 py-2.5 bg-slate-50/85 text-slate-800 placeholder-slate-450 border border-slate-200 hover:border-slate-300 focus:bg-white focus:border-teal-500 rounded-xl text-sm transition-all focus:outline-none focus:ring-4 focus:ring-teal-500/10 font-semibold shadow-2xs"
