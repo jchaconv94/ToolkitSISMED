@@ -410,3 +410,46 @@ export const matchLabel = (match?: StockMatch | null): string =>
 /** Cuántos establecimientos distintos aparecen en un resultado. */
 export const countPharmaciesInResults = (rows: StockNetworkRow[] | null | undefined): number =>
   new Set((rows || []).map((fila) => fila.almcod).filter(Boolean)).size;
+
+/** Qué es lo que se escribió, según dónde coincidió en los resultados. */
+export type QueryKind = "lote" | "rs" | "sismed" | "siga" | "nombre";
+
+export const QUERY_KIND_LABEL: Record<QueryKind, string> = {
+  lote: "Lote",
+  rs: "Registro sanitario",
+  sismed: "Código SISMED",
+  siga: "Código SIGA",
+  nombre: "Nombre del medicamento",
+};
+
+/**
+ * Identifica lo buscado con Intro, sin elegir de la lista (2026-12-22, pedido del usuario:
+ * «el sistema tiene que decir si es un código SISMED, lote, registro sanitario…»): primero lo que
+ * coincide entero (código SISMED, código SIGA, lote, registro sanitario), luego lo que lo
+ * contiene, y si nada de eso, el nombre. Devuelve también los medicamentos encontrados.
+ */
+export const identifyQuery = (
+  results: StockNetworkRow[] | null | undefined,
+  term: string,
+): { kind: QueryKind; products: string[] } => {
+  const q = compacto(term);
+  const filas = results || [];
+  const products = [...new Set(filas.map((r) => r.producto || r.codigoSismed).filter(Boolean))];
+  const campos: Array<[QueryKind, (r: StockNetworkRow) => string[]]> = [
+    ["sismed", (r) => [r.codigoSismed]],
+    ["siga", (r) => [r.codigoSiga]],
+    ["lote", (r) => r.lotes.map((l) => l.lote)],
+    ["rs", (r) => r.lotes.map((l) => l.registroSanitario)],
+  ];
+  if (q) {
+    for (const exacto of [true, false]) {
+      for (const [kind, valores] of campos) {
+        if (filas.some((r) => valores(r).some((v) => {
+          const c = compacto(v);
+          return c && (exacto ? c === q : c.includes(q));
+        }))) return { kind, products };
+      }
+    }
+  }
+  return { kind: "nombre", products };
+};
