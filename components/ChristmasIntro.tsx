@@ -9,7 +9,8 @@ import { createChristmasSound, type ChristmasSound } from "./christmasSound";
 /**
  * Animación navideña de bienvenida (2026-12-22, ideas del usuario tras varias versiones):
  *   1. Al entrar a Inicio aparece sola, en el centro y sin oscurecer la página, una caja de regalo
- *      que salta (pum, pum, pum) con «Haz clic aquí para abrir tu regalo». Una capa transparente
+ *      que salta (pum, pum, pum) con «¡Ábreme!» y el ícono de clic (el usuario rechazó un texto
+ *      largo). Una capa transparente
  *      no deja tocar nada más de la página y la caja solo se abre con el clic: el navegador solo
  *      deja sonar la música después de un clic, y si se podía seguir usando la página, nadie la
  *      abría (pedido del usuario: «yo les conozco a los usuarios como son»). Abierta, se puede
@@ -258,7 +259,7 @@ const LAST: Phase = 4;
 export const ChristmasIntro: React.FC<{ username: string; firstName: string; auto: boolean }> = ({ username, firstName, auto }) => {
   const on = useChristmas();
   const still = useReducedMotion();
-  /** Pantalla táctil: «Toca aquí» en vez de «Haz clic aquí». */
+  /** Pantalla táctil: ícono de mano en vez del de clic. */
   const [touch] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches);
   const year = christmasIntroYear();
   const [cast, setCast] = useState<Cast | null>(null);
@@ -653,9 +654,9 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
             </div>
             <span aria-hidden="true" className="xi-gift-shadow mt-[-6px] h-3 w-[55%] rounded-[50%] bg-slate-900/25 blur-[2px]" />
             {phase === 0 && (
-              <span className="xi-cta mt-4 inline-flex items-center gap-2 rounded-full bg-rose-600 px-5 py-2.5 text-[15px] font-black text-white shadow-xl shadow-rose-900/30 ring-4 ring-white/80 sm:text-base">
-                {touch ? <Hand className="h-5 w-5" aria-hidden="true" /> : <MousePointerClick className="h-5 w-5" aria-hidden="true" />}
-                {touch ? "Toca aquí para abrir tu regalo" : "Haz clic aquí para abrir tu regalo"}
+              <span className="xi-cta mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-4 py-1.5 text-[13px] font-bold text-rose-600 shadow-lg ring-1 ring-rose-100">
+                {touch ? <Hand className="h-4 w-4" aria-hidden="true" /> : <MousePointerClick className="h-4 w-4" aria-hidden="true" />}
+                ¡Ábreme!
               </span>
             )}
           </button>
