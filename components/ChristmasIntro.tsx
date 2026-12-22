@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Volume2, VolumeX } from "lucide-react";
+import { Hand, MousePointerClick, Volume2, VolumeX } from "lucide-react";
 import { christmasIntroYear, seasonApi } from "../services/christmasSeason";
 import { isOnline } from "../services/connectivity";
 import { introReplay, useChristmas } from "./ChristmasDecor";
@@ -9,9 +9,11 @@ import { createChristmasSound, type ChristmasSound } from "./christmasSound";
 /**
  * Animación navideña de bienvenida (2026-12-22, ideas del usuario tras varias versiones):
  *   1. Al entrar a Inicio aparece sola, en el centro y sin oscurecer la página, una caja de regalo
- *      que salta (pum, pum, pum). Se abre al hacerle clic o sola a los pocos segundos («la cajita
- *      debe aparecer sola, sin ningún overlay… el usuario podría hacer clic… o si no, igual espera
- *      un tiempo y solito aparece»).
+ *      que salta (pum, pum, pum) con «Haz clic aquí para abrir tu regalo». Una capa transparente
+ *      no deja tocar nada más de la página y la caja solo se abre con el clic: el navegador solo
+ *      deja sonar la música después de un clic, y si se podía seguir usando la página, nadie la
+ *      abría (pedido del usuario: «yo les conozco a los usuarios como son»). Abierta, se puede
+ *      cerrar con «Saltar» o Esc. Antes se abría sola a los 7 s.
  *   2. Al abrirse, la noche nevada sale de la caja y cubre la pantalla: el arbolito se arma solo
  *      (la animación que más le gustó al usuario), llega Papá Noel con su arbolito en la mano y dice
  *      «¡Jo, jo, jo!», y aparece el muñeco de nieve saludando (entero: armándose por partes no le
@@ -82,8 +84,6 @@ const SNOWMAN_LOOP: [number, number] = [124, 165];
 const GIFT_OPEN: [number, number] = [29, 64];
 const ORNAMENTS_RISE: [number, number] = [30, 57];
 const ORNAMENTS_FLOAT: [number, number] = [57, 135];
-/** La caja se abre sola si nadie le hace clic en este tiempo. */
-const AUTO_OPEN_MS = 7000;
 /** La caja salta cada 2,2 s y toca la nieve en estos momentos (los de `xi-gift-hop` en index.css). */
 const HOP_CYCLE_MS = 2200;
 const HOP_LANDINGS_MS = [418, 682, 990];
@@ -258,6 +258,8 @@ const LAST: Phase = 4;
 export const ChristmasIntro: React.FC<{ username: string; firstName: string; auto: boolean }> = ({ username, firstName, auto }) => {
   const on = useChristmas();
   const still = useReducedMotion();
+  /** Pantalla táctil: «Toca aquí» en vez de «Haz clic aquí». */
+  const [touch] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches);
   const year = christmasIntroYear();
   const [cast, setCast] = useState<Cast | null>(null);
   const [open, setOpen] = useState(false);
@@ -349,7 +351,14 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
   // Tecla Esc (cuando ya está abierta) y chispas.
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && phase > 0) close(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && phase > 0) close();
+      // Con la caja cerrada, el teclado tampoco sale de ella.
+      if (e.key === "Tab" && phase === 0) {
+        e.preventDefault();
+        giftRef.current?.focus();
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, phase, close]);
@@ -375,7 +384,8 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
       const hop = () => HOP_LANDINGS_MS.forEach((ms) => later(ms, () => sound.current?.thump()));
       hop();
       interval = window.setInterval(hop, HOP_CYCLE_MS);
-      later(AUTO_OPEN_MS, openGift);
+      // Solo se abre con el clic: el foco va a la caja para que también se abra con Intro.
+      later(60, () => giftRef.current?.focus({ preventScroll: true }));
     }
 
     if (phase === 1) {
@@ -476,10 +486,12 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[2147483647] overflow-hidden ${night ? "" : "pointer-events-none"}`}
-      role={night ? "dialog" : undefined}
-      aria-modal={night ? true : undefined}
+      // Capa transparente: mientras dura no se puede tocar nada de la página, solo la caja.
+      className="fixed inset-0 z-[2147483647] overflow-hidden"
+      role="dialog"
+      aria-modal="true"
       aria-labelledby={night ? "xmas-intro-title" : undefined}
+      aria-label={night ? undefined : "Regalo de Navidad"}
     >
       {/* La noche sale de la caja y cubre toda la pantalla. */}
       <div
@@ -641,8 +653,9 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
             </div>
             <span aria-hidden="true" className="xi-gift-shadow mt-[-6px] h-3 w-[55%] rounded-[50%] bg-slate-900/25 blur-[2px]" />
             {phase === 0 && (
-              <span className="mt-3 rounded-full bg-white/95 px-4 py-1.5 text-[13px] font-bold text-rose-600 shadow-lg ring-1 ring-rose-100">
-                ¡Ábreme!
+              <span className="xi-cta mt-4 inline-flex items-center gap-2 rounded-full bg-rose-600 px-5 py-2.5 text-[15px] font-black text-white shadow-xl shadow-rose-900/30 ring-4 ring-white/80 sm:text-base">
+                {touch ? <Hand className="h-5 w-5" aria-hidden="true" /> : <MousePointerClick className="h-5 w-5" aria-hidden="true" />}
+                {touch ? "Toca aquí para abrir tu regalo" : "Haz clic aquí para abrir tu regalo"}
               </span>
             )}
           </button>
