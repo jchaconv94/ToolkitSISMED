@@ -5484,7 +5484,10 @@ function processSheet(sheet) {
             : viewLevel === "ungets" || (viewLevel === "sheets" && sheetsViewMode === "grid")
               // En el panel regional y en Tarjetas, la barra se queda arriba al bajar, con el fondo de la página
               // a todo el ancho (la sombra recortada lo extiende a los lados).
-              ? "-top-2.5 bg-[#f6f7f9] px-0 py-2 sm:-top-3 sm:-mt-3 sm:pt-3 sm:pb-4 sm:shadow-[0_0_0_100vmax_#f6f7f9] sm:[clip-path:inset(0_-100vmax)]"
+              // El fondo a todo el ancho va en una capa propia (::before): antes el recorte
+              // (clip-path) iba en la barra misma y cortaba la lista de sugerencias del buscador,
+              // que quedaba como una franja vacía bajo el campo (2026-12-22).
+              ? "-top-2.5 bg-[#f6f7f9] px-0 py-2 sm:-top-3 sm:-mt-3 sm:pt-3 sm:pb-4 sm:before:pointer-events-none sm:before:absolute sm:before:inset-0 sm:before:-z-10 sm:before:bg-[#f6f7f9] sm:before:shadow-[0_0_0_100vmax_#f6f7f9] sm:before:[clip-path:inset(0_-100vmax)] sm:before:content-['']"
               : "-top-2.5 bg-[#f6f7f9] px-0 py-2 sm:static sm:pt-0 sm:pb-4"
         }`}>
           {/* Search & Actions */}
