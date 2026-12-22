@@ -71,6 +71,24 @@ export interface StockNetworkRow {
 const leerProducto = (row: any) => readStockField(row, "Nombre", "DESC_ITEM", "DESCRIPCION");
 const leerSismed = (row: any) => readStockField(row, "ID_Producto", "ID_PRODUCTO", "COD_SISMED");
 const leerSiga = (row: any) => readStockField(row, "CODIGO_SIG", "SIGA", "CODIGO_SIGA");
+const leerLote = (row: any) => readStockField(row, "Lote", "LOTE");
+const leerRegistro = (row: any) => readStockField(row, "Reg_Sanitario", "REG_SANITARIO", "REGISTRO_SANITARIO");
+
+/** Un lote o un registro sanitario se comparan sin espacios ni signos: «EE-04655» es «EE04655». */
+const compacto = (valor?: string | null): string => normalizeStockText(valor).replace(/ /g, "");
+
+/** Cuántos caracteres hacen falta para buscar un lote o un registro sanitario. */
+export const LOT_SEARCH_MIN = 3;
+
+/**
+ * Lo que se eligió además del producto (2026-12-22, pedido del usuario: buscar por lote y por
+ * registro sanitario en la región y en cada UNGET): un lote o un registro sanitario. Con él, los
+ * resultados muestran solo las filas de ese lote o de ese registro.
+ */
+export interface StockMatch {
+  kind: "lote" | "rs";
+  value: string;
+}
 
 /**
  * Si una fila responde a lo que se buscó.
@@ -84,7 +102,7 @@ export const stockRowMatches = (row: any, term: string): boolean => {
   if (!buscado) return false;
   const palabras = buscado.split(" ").filter(Boolean);
   const heno = normalizeStockText(
-    `${leerProducto(row)} ${leerSismed(row)} ${leerSiga(row)}`,
+    `${leerProducto(row)} ${leerSismed(row)} ${leerSiga(row)} ${leerLote(row)} ${leerRegistro(row)} ${compacto(leerLote(row))} ${compacto(leerRegistro(row))}`,
   );
   return palabras.every((palabra) => heno.includes(palabra));
 };
@@ -176,10 +194,13 @@ export const searchNetworkStock = (
 export const searchNetworkStockByProduct = (
   rows: any[] | null | undefined,
   productKey: string,
+  match?: StockMatch | null,
 ): StockNetworkRow[] => {
   const clave = String(productKey || "").trim();
   if (!clave) return [];
-  return consolidar(rows, (row) => productKeyOf(row) === clave);
+  const buscado = match ? compacto(match.value) : "";
+  const deLaFila = match?.kind === "rs" ? leerRegistro : leerLote;
+  return consolidar(rows, (row) => productKeyOf(row) === clave && (!buscado || compacto(deLaFila(row)) === buscado));
 };
 
 /**
@@ -216,6 +237,11 @@ export interface StockProduct {
    * mientras se escribe sin volver a normalizar miles de filas en cada tecla.
    */
   buscable: string;
+  /** Sus lotes y registros sanitarios en la red, tal como vienen en la hoja (sin repetir). */
+  lotes: string[];
+  registros: string[];
+  /** Si se eligió por un lote o un registro sanitario, cuál. */
+  match?: StockMatch;
 }
 
 /**
@@ -226,7 +252,7 @@ export interface StockProduct {
  * sobre este índice es inmediato mientras que filtrar las filas se notaba en el teclado.
  */
 export const buildProductIndex = (rows: any[] | null | undefined): StockProduct[] => {
-  const porClave = new Map<string, { producto: StockProduct; farmacias: Set<string> }>();
+  const porClave = new Map<string, { producto: StockProduct; farmacias: Set<string>; lotes: Map<string, string>; registros: Map<string, string> }>();
 
   for (const row of rows || []) {
     if (!row) continue;
@@ -247,8 +273,12 @@ export const buildProductIndex = (rows: any[] | null | undefined): StockProduct[
           establecimientos: 0,
           total: 0,
           buscable: normalizeStockText(`${producto} ${codigoSismed} ${codigoSiga}`),
+          lotes: [],
+          registros: [],
         },
         farmacias: new Set<string>(),
+        lotes: new Map<string, string>(),
+        registros: new Map<string, string>(),
       };
       porClave.set(key, entrada);
     }
@@ -256,10 +286,19 @@ export const buildProductIndex = (rows: any[] | null | undefined): StockProduct[
     entrada.producto.total += parseStockAmount(readStockField(row, "Saldo", "SALDO"));
     const almcod = readStockField(row, "ALMCOD", "ALM_COD", "ALM COD").trim().toUpperCase();
     if (almcod) entrada.farmacias.add(almcod);
+    const lote = leerLote(row).trim();
+    if (lote && !entrada.lotes.has(compacto(lote))) entrada.lotes.set(compacto(lote), lote);
+    const registro = leerRegistro(row).trim();
+    if (registro && !entrada.registros.has(compacto(registro))) entrada.registros.set(compacto(registro), registro);
   }
 
   return Array.from(porClave.values())
-    .map(({ producto, farmacias }) => ({ ...producto, establecimientos: farmacias.size }))
+    .map(({ producto, farmacias, lotes, registros }) => ({
+      ...producto,
+      establecimientos: farmacias.size,
+      lotes: Array.from(lotes.values()),
+      registros: Array.from(registros.values()),
+    }))
     .sort((a, b) => a.producto.localeCompare(b.producto));
 };
 
@@ -323,8 +362,50 @@ export const exactProductMatch = (
       normalizeStockText(producto.codigoSismed) === buscado ||
       normalizeStockText(producto.codigoSiga) === buscado,
   );
-  return coinciden.length === 1 ? coinciden[0] : null;
+  if (coinciden.length === 1) return coinciden[0];
+  if (coinciden.length > 1) return null;
+  // Un lote o un registro sanitario escrito entero, de un solo producto, también se abre solo.
+  const exacto = suggestLotsAndRegistries(index, term, 3).filter((p) => p.match && compacto(p.match.value) === compacto(term));
+  return exacto.length === 1 ? exacto[0] : null;
 };
+
+/**
+ * Lotes y registros sanitarios que se ofrecen mientras se escribe (2026-12-22, pedido del
+ * usuario): cada sugerencia es un producto con el lote o el registro que coincide. Desde
+ * `LOT_SEARCH_MIN` caracteres; primero lo que es igual a lo escrito, luego lo que empieza por
+ * ello y al final lo que solo lo contiene.
+ */
+export const suggestLotsAndRegistries = (
+  index: StockProduct[] | null | undefined,
+  term: string,
+  limite = 5,
+): StockProduct[] => {
+  const buscado = compacto(term);
+  if (buscado.length < LOT_SEARCH_MIN) return [];
+  const encontrados: Array<{ producto: StockProduct; rango: number }> = [];
+  const rango = (valor: string) => {
+    const v = compacto(valor);
+    return v === buscado ? 0 : v.startsWith(buscado) ? 1 : v.includes(buscado) ? 2 : -1;
+  };
+  for (const producto of index || []) {
+    for (const lote of producto.lotes || []) {
+      const r = rango(lote);
+      if (r >= 0) encontrados.push({ producto: { ...producto, match: { kind: "lote", value: lote } }, rango: r });
+    }
+    for (const registro of producto.registros || []) {
+      const r = rango(registro);
+      if (r >= 0) encontrados.push({ producto: { ...producto, match: { kind: "rs", value: registro } }, rango: r });
+    }
+  }
+  return encontrados
+    .sort((a, b) => a.rango - b.rango || b.producto.total - a.producto.total || a.producto.producto.localeCompare(b.producto.producto))
+    .slice(0, Math.max(0, limite))
+    .map((e) => e.producto);
+};
+
+/** «Lote 837250110» o «R.S. EE04655», para mostrar junto al producto. */
+export const matchLabel = (match?: StockMatch | null): string =>
+  !match ? "" : match.kind === "lote" ? `Lote ${match.value}` : `R.S. ${match.value}`;
 
 /** Cuántos establecimientos distintos aparecen en un resultado. */
 export const countPharmaciesInResults = (rows: StockNetworkRow[] | null | undefined): number =>

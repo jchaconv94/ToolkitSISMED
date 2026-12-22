@@ -18,6 +18,8 @@ import {
   exactProductMatch,
   searchNetworkStock,
   searchNetworkStockByProduct,
+  matchLabel,
+  suggestLotsAndRegistries,
   suggestProducts,
   type StockLotDetail,
   type StockNetworkRow,
@@ -247,7 +249,7 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
     setRecientes(leerRecientes());
     if (initialProduct) {
       setElegido(initialProduct);
-      setTerm(initialProduct.producto || initialProduct.codigoSismed);
+      setTerm(initialProduct.match?.value || initialProduct.producto || initialProduct.codigoSismed);
       guardarReciente(initialProduct);
     } else if (initialQuery.trim()) {
       setTerm(initialQuery);
@@ -280,13 +282,15 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
   const termDiferido = useDeferredValue(term);
 
   const sugerencias = useMemo(
-    () => (elegido ? [] : suggestProducts(indice, termDiferido)),
+    // Medicamentos primero y, debajo, los lotes y registros sanitarios que coinciden
+    // (2026-12-22, pedido del usuario: buscar por lote y por registro sanitario).
+    () => (elegido ? [] : [...suggestProducts(indice, termDiferido), ...suggestLotsAndRegistries(indice, termDiferido, 5)]),
     [elegido, indice, termDiferido],
   );
 
   const resultados: StockNetworkRow[] = useMemo(() => {
     const base = elegido
-      ? searchNetworkStockByProduct(rows, elegido.key)
+      ? searchNetworkStockByProduct(rows, elegido.key, elegido.match)
       : consultaLibre
         ? searchNetworkStock(rows, consultaLibre)
         : [];
@@ -306,7 +310,7 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
 
   const elegir = (producto: StockProduct) => {
     setElegido(producto);
-    setTerm(producto.producto || producto.codigoSismed);
+    setTerm(producto.match?.value || producto.producto || producto.codigoSismed);
     setConsultaLibre("");
     setExpandida(null);
     guardarReciente(producto);
@@ -413,8 +417,8 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
                 value={term}
                 onChange={(evento) => alEscribir(evento.target.value)}
                 onKeyDown={alPulsarTecla}
-                placeholder="Medicamento o código SISMED"
-                aria-label="Medicamento o código SISMED"
+                placeholder="Medicamento, código, lote o registro sanitario"
+                aria-label="Medicamento, código, lote o registro sanitario"
                 autoComplete="off"
                 spellCheck={false}
                 className="h-11 w-full rounded-full border border-slate-200 bg-slate-50 pl-10 pr-10 text-[15px] font-semibold text-slate-900 outline-none transition-all placeholder:font-medium placeholder:text-slate-400 focus:border-teal-500 focus:bg-white focus:ring-4 focus:ring-teal-500/10 [&::-webkit-search-cancel-button]:hidden"
@@ -502,7 +506,7 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
                   </div>
                   <p className="text-sm font-semibold text-slate-700">¿Qué medicamento busca?</p>
                   <p className="mx-auto mt-1 max-w-xs text-xs text-slate-500">
-                    Escriba el nombre o el código SISMED y verá cuánto hay en cada establecimiento de {dondeSeBusca}.
+                    Escriba el nombre, el código SISMED, el lote o el registro sanitario y verá cuánto hay en cada establecimiento de {dondeSeBusca}.
                   </p>
                 </div>
               </div>
@@ -510,7 +514,7 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
               <div className="space-y-3 p-4 sm:p-5">
                 {cobertura}
                 <p className="px-2 py-10 text-center text-sm text-slate-500">
-                  Ningún medicamento de {dondeSeBusca} responde a <span className="font-bold text-slate-800">«{term}»</span>
+                  Ningún medicamento, lote ni registro sanitario de {dondeSeBusca} responde a <span className="font-bold text-slate-800">«{term}»</span>
                   {faltanHojas ? " en los establecimientos leídos." : "."}
                 </p>
               </div>
@@ -518,7 +522,7 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
               /* Sugerencias: se elige el producto y solo entonces se consulta. */
               <ul className="divide-y divide-slate-100 bg-white">
                 {sugerencias.map((producto, posicion) => (
-                  <li key={producto.key}>
+                  <li key={`${producto.key}|${producto.match?.kind ?? ""}|${producto.match?.value ?? ""}`}>
                     <button
                       type="button"
                       onClick={() => elegir(producto)}
@@ -533,8 +537,9 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
                           {producto.producto || producto.key}
                         </span>
                         <span className="mt-0.5 block text-xs text-slate-500">
+                          {producto.match && <span className="mr-1.5 rounded-md bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-800">{matchLabel(producto.match)}</span>}
                           {producto.codigoSismed && <span className="font-mono">{producto.codigoSismed} · </span>}
-                          {producto.establecimientos} establecimiento{producto.establecimientos === 1 ? "" : "s"}
+                          {producto.match ? "elegir para ver dónde está" : `${producto.establecimientos} establecimiento${producto.establecimientos === 1 ? "" : "s"}`}
                         </span>
                       </span>
                       <span className="shrink-0 text-right">
@@ -559,6 +564,11 @@ export const StockNetworkSearchModal: React.FC<StockNetworkSearchModalProps> = (
                     {elegido?.codigoSismed && (
                       <span className="mt-1 inline-block rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-600">
                         {elegido.codigoSismed}
+                      </span>
+                    )}
+                    {elegido?.match && (
+                      <span className="ml-1.5 mt-1 inline-block rounded-md bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-amber-800">
+                        {matchLabel(elegido.match)}
                       </span>
                     )}
                   </div>
