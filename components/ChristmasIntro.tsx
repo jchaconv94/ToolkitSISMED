@@ -260,6 +260,9 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const [phase, setPhase] = useState<Phase>(0);
   /** La tapa ya saltó: desde ahí suben los adornos. */
   const [lidUp, setLidUp] = useState(false);
+  /** El árbol se arma recién cuando la luz que sale de la caja llega a la nieve. */
+  const [treeOn, setTreeOn] = useState(false);
+  const treeRef = useRef<HTMLDivElement>(null);
   const [muted, setMuted] = useState(false);
   /** Ya salió en esta visita: no vuelve a salir aunque no se haya podido marcar como vista. */
   const shown = useRef(false);
@@ -369,16 +372,43 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
     }
 
     if (phase === 2) {
-      // Suena la cajita musical; el árbol se arma y llegan Papá Noel y el muñeco en un destello.
+      // La caja se deshace en luz y de ella baja un cometa hasta la nieve: ahí se arma el árbol
+      // (el usuario: «de la caja… también sale el árbol»; la caja no debe quedar encima del árbol).
+      const from = giftSpot.current!;
+      engine.current?.burst(from.x, from.y, 90, 6, [48, 55, 0, 140, 330]);
+      const COMET_MS = 650;
+      later(200, () => {
+        const start = performance.now();
+        const fly = (now: number) => {
+          const r = treeRef.current?.getBoundingClientRect();
+          const to = r ? { x: r.left + r.width / 2, y: r.top + r.height * 0.82 } : { x: from.x, y: window.innerHeight * 0.8 };
+          const t = Math.min(1, (now - start) / COMET_MS);
+          const e = t * t * (3 - 2 * t);
+          // Un arco suave: sale hacia arriba y cae sobre la nieve.
+          const x = from.x + (to.x - from.x) * e;
+          const y = from.y + (to.y - from.y) * e - Math.sin(Math.PI * t) * 60;
+          engine.current?.trail(x, y);
+          engine.current?.trail(x, y);
+          engine.current?.burst(x, y, 3, 0.7, [48, 55]);
+          if (t < 1) raf = requestAnimationFrame(fly);
+          else {
+            engine.current?.burst(to.x, to.y, 70, 4.5, [48, 55, 0, 140]);
+            sound.current?.twinkle();
+            setTreeOn(true);
+          }
+        };
+        raf = requestAnimationFrame(fly);
+      });
+      // Suena la cajita musical; llegan Papá Noel y el muñeco en un destello.
       later(500, () => sound.current?.melody());
       const flash = (el: HTMLElement | null) => {
         const r = el?.getBoundingClientRect();
         if (r) engine.current?.burst(r.left + r.width / 2, r.top + r.height * 0.55, 80, 4.2, [48, 0, 50, 200]);
         sound.current?.twinkle();
       };
-      later(1050, () => flash(santaRef.current));
-      later(1650, () => flash(snowmanRef.current));
-      later(3100, () => setPhase(3));
+      later(1500, () => flash(santaRef.current));
+      later(2100, () => flash(snowmanRef.current));
+      later(3700, () => setPhase(3));
     }
 
     if (phase === 3) {
@@ -471,8 +501,8 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
           <div ref={snowmanRef} className={still ? "" : cast3 ? "xi-pop xi-pop-late" : "opacity-0"}>
             <Character cast={cast} data={cast.snowman} viewBox={SNOWMAN_BOX} play={cast3} still={still} loop={SNOWMAN_LOOP} stopAt={SNOWMAN_LOOP[0]} className="-mr-[2vw] h-[34vw] w-[30vw] max-h-[320px] max-w-[280px] md:mr-0 md:h-[30vh] md:w-[26vh]" />
           </div>
-          <div className={night ? "" : "opacity-0"}>
-            <Character cast={cast} data={cast.tree} viewBox={TREE_BOX} play={night} still={still} intro={TREE_BUILD} loop={TREE_LOOP} stillAt={TREE_BUILD[1]} className="h-[58vw] w-[49vw] max-h-[520px] max-w-[440px] md:h-[50vh] md:w-[42vh]" />
+          <div ref={treeRef} className={night ? "" : "opacity-0"}>
+            <Character cast={cast} data={cast.tree} viewBox={TREE_BOX} play={still || treeOn} still={still} intro={TREE_BUILD} loop={TREE_LOOP} stillAt={TREE_BUILD[1]} className="h-[58vw] w-[49vw] max-h-[520px] max-w-[440px] md:h-[50vh] md:w-[42vh]" />
           </div>
           <div ref={santaRef} className={`relative ${still ? "" : cast3 ? "xi-pop" : "opacity-0"}`}>
             <Character cast={cast} data={cast.santa} viewBox={SANTA_BOX} play={cast3} still={still} className="-ml-[2vw] h-[34vw] w-[34vw] max-h-[380px] max-w-[380px] md:ml-0 md:h-[35vh] md:w-[35vh]" />
