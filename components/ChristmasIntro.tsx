@@ -10,8 +10,9 @@ import { useChristmas } from "./ChristmasDecor";
  * escena corta:
  *   1. De noche, en el centro, hay una caja de regalo que se mueve y salta, como si algo quisiera
  *      salir (pedido del usuario: «en el centro debe estar como queriendo salir y se abre la caja»).
- *   2. La caja se abre en un estallido de luz y de ella salen el arbolito, el muñeco de nieve y
- *      Papá Noel.
+ *   2. La caja se abre en un estallido de luz: de ella salen el arbolito y el muñeco de nieve, y
+ *      Papá Noel llega caminando desde el costado con su saco y se detiene junto al árbol (su
+ *      animación es un ciclo de pasos; caminando en su sitio no le gustó al usuario).
  *   3. Una estrella sube desde la caja y se posa en la punta del árbol, que se enciende (brilla la
  *      estrella, salen los adornos, se prenden los foquitos).
  *   4. «Feliz Navidad» se escribe en el cielo, sin recuadro (el usuario no quería «un cuadrado»),
@@ -64,6 +65,8 @@ const SNOWMAN_BOX = "245 245 302 362";
 const GIFT_BOX = "160 300 380 405";
 /** La tapa de la caja salta en estos cuadros. */
 const GIFT_OPEN: [number, number] = [0, 12];
+/** Cuadro en que Papá Noel queda parado al llegar (pies juntos). */
+const SANTA_STAND = 6;
 /** Punta del árbol (donde va la estrella), en coordenadas de su lienzo. */
 const TREE_TOP = [335, 82] as const;
 /** Foquitos a lo largo de las guirnaldas del árbol, de arriba abajo. */
@@ -222,6 +225,8 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const santaRef = useRef<HTMLDivElement>(null);
+  const santaAnim = useRef<Anim | null>(null);
+  const [santaArrived, setSantaArrived] = useState(false);
   const snowmanRef = useRef<HTMLDivElement>(null);
   const giftRef = useRef<HTMLDivElement>(null);
   const giftAnim = useRef<Anim | null>(null);
@@ -297,14 +302,20 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
     }
 
     if (phase === 3) {
-      // El muñeco y Papá Noel saltan desde la caja hasta su lugar.
+      // El muñeco salta desde la caja hasta su lugar; Papá Noel entra caminando desde el costado.
       const p = giftTop();
-      [snowmanRef.current, santaRef.current].forEach((el) => {
-        if (!el || !p) return;
-        const r = el.getBoundingClientRect();
-        el.style.setProperty("--xi-dx", `${p.x - (r.left + r.width / 2)}px`);
-      });
-      later(1700, () => setPhase(4));
+      const snowman = snowmanRef.current;
+      if (snowman && p) {
+        const r = snowman.getBoundingClientRect();
+        snowman.style.setProperty("--xi-dx", `${p.x - (r.left + r.width / 2)}px`);
+      }
+      const santa = santaRef.current;
+      if (santa) {
+        // Su lugar final sin el desplazamiento de la animación (offsetLeft no cuenta transformaciones).
+        const rowLeft = (santa.offsetParent as HTMLElement | null)?.getBoundingClientRect().left ?? 0;
+        santa.style.setProperty("--xi-walk", `${Math.max(120, window.innerWidth - (rowLeft + santa.offsetLeft) + 20)}px`);
+      }
+      later(2200, () => setPhase(4));
     }
 
     if (phase === 4) {
@@ -413,8 +424,16 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
             ))}
           </svg>
         </div>
-        <div ref={santaRef} className={out ? (still ? "" : "xi-jump-out") : "opacity-0"} style={{ animationDelay: ".35s" }}>
-          <Character cast={cast} data={cast.santa} viewBox={SANTA_BOX} still={still} speed={0.8} className="-ml-[2vw] h-[35vw] w-[33vw] max-h-[330px] max-w-[310px] md:ml-0 md:h-[32vh] md:w-[30vh]" />
+        <div
+          ref={santaRef}
+          className={still ? "" : santaArrived ? "xi-settle" : out ? "xi-walk-in" : "opacity-0"}
+          onAnimationEnd={(e) => {
+            if (e.animationName !== "xi-walk-in") return;
+            santaAnim.current?.goToAndStop(SANTA_STAND, true);
+            setSantaArrived(true);
+          }}
+        >
+          <Character cast={cast} data={cast.santa} viewBox={SANTA_BOX} still={still} stopAt={still ? SANTA_STAND : undefined} animRef={santaAnim} className="-ml-[2vw] h-[35vw] w-[33vw] max-h-[330px] max-w-[310px] md:ml-0 md:h-[32vh] md:w-[30vh]" />
         </div>
       </div>
 

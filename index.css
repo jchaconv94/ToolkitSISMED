@@ -261,7 +261,13 @@ body {
 .xi-gift-gone { animation: xi-gift-gone .5s ease-in both; }
 @keyframes xi-gift-gone { to { opacity: 0; transform: scale(.3); } }
 
-/* El muñeco y Papá Noel saltan desde la caja hasta su lugar. */
+/* Papá Noel entra caminando desde el costado derecho y se detiene; al llegar da un saltito. */
+.xi-walk-in { animation: xi-walk-in 2.6s cubic-bezier(.25, .5, .45, 1) .2s both; }
+@keyframes xi-walk-in { from { transform: translateX(var(--xi-walk, 60vw)); } to { transform: none; } }
+.xi-settle { transform-origin: 50% 100%; animation: xi-settle .5s ease-out both; }
+@keyframes xi-settle { 0% { transform: none; } 40% { transform: translateY(-6%) scale(.97, 1.04); } 75% { transform: scale(1.04, .96); } 100% { transform: none; } }
+
+/* El muñeco salta desde la caja hasta su lugar. */
 .xi-jump-out { transform-origin: 50% 100%; animation: xi-jump-out 1s cubic-bezier(.3, .7, .4, 1) both; }
 @keyframes xi-jump-out {
   0% { opacity: 0; transform: translate(var(--xi-dx, 0), 0) scale(.15); }
@@ -290,7 +296,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .xi-title { clip-path: none; }
-  .xi-tree, .xi-tree-art, .xi-lit .xi-star, .xi-lit .xi-orn, .xi-lit .xi-bulb, .xi-gift-shake, .xi-jump-out, .xi-title-in { animation: none; transition: none; }
+  .xi-tree, .xi-tree-art, .xi-lit .xi-star, .xi-lit .xi-orn, .xi-lit .xi-bulb, .xi-gift-shake, .xi-jump-out, .xi-walk-in, .xi-settle, .xi-title-in { animation: none; transition: none; }
   .xi-tree { opacity: 1; transform: none; }
   .xi-lit .xi-star, .xi-lit .xi-orn, .xi-lit .xi-bulb { opacity: 1; }
 }
