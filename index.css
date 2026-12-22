@@ -269,8 +269,10 @@ body {
 @keyframes xi-settle { 0% { transform: none; } 40% { transform: translateY(-6%) scale(.97, 1.04); } 75% { transform: scale(1.04, .96); } 100% { transform: none; } }
 
 /* El globo de «¡Jo, jo, jo!». */
-.xi-bubble { transform-origin: 80% 100%; animation: xi-bubble 3.2s ease-out both; }
-@keyframes xi-bubble { 0% { opacity: 0; transform: scale(.3) translateY(10px); } 12% { opacity: 1; transform: scale(1.08); } 18%, 80% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(.9) translateY(-6px); } }
+/* Aparece y se queda; cada tanto da un saltito, como si lo volviera a decir. */
+.xi-bubble { transform-origin: 80% 100%; animation: xi-bubble-in .5s cubic-bezier(.2, 1.5, .4, 1) both, xi-bubble-say 2.4s ease-in-out .9s infinite; }
+@keyframes xi-bubble-in { from { opacity: 0; transform: scale(.3) translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes xi-bubble-say { 0%, 70%, 100% { transform: none; } 78% { transform: translateY(-5px) scale(1.06); } 86% { transform: none; } 92% { transform: translateY(-2px) scale(1.02); } }
 
 /* El muñeco salta desde la caja hasta su lugar. */
 .xi-jump-out { transform-origin: 50% 100%; animation: xi-jump-out 1s cubic-bezier(.3, .7, .4, 1) both; }

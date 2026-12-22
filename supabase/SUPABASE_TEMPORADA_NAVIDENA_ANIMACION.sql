@@ -33,8 +33,31 @@ ALTER TABLE public.season_intro_seen ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.season_intro_seen FROM anon, authenticated;
 
 
--- Devuelve true solo la primera vez que el usuario de la sesión la pide en ese
--- año (y la deja marcada como vista); después, false.
+-- ¿Ya la vio este año? Solo lee; la web pregunta esto antes de mostrar la caja.
+CREATE OR REPLACE FUNCTION public.app_season_intro_seen(p_token uuid, p_year integer)
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_user text;
+BEGIN
+  v_user := public.app_session_user(p_token);
+  IF v_user IS NULL THEN
+    RAISE EXCEPTION 'Sesión no válida o expirada. Vuelva a iniciar sesión.';
+  END IF;
+  RETURN EXISTS (SELECT 1 FROM public.season_intro_seen WHERE username = lower(v_user) AND year = p_year);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.app_season_intro_seen(uuid, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.app_season_intro_seen(uuid, integer) TO anon, authenticated;
+
+
+-- La deja marcada como vista (la web lo hace al abrirse la caja). Devuelve true
+-- la primera vez de ese año; después, false.
 CREATE OR REPLACE FUNCTION public.app_season_intro_claim(p_token uuid, p_year integer)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -72,6 +95,7 @@ SELECT 'TODO CORRECTO' AS resultado,
 --  REVERSIÓN (no ejecutar salvo para deshacer)
 -- ============================================================================
 --  DROP FUNCTION IF EXISTS public.app_season_intro_claim(uuid, integer);
+--  DROP FUNCTION IF EXISTS public.app_season_intro_seen(uuid, integer);
 --  DROP TABLE IF EXISTS public.season_intro_seen;
 --
 --  Para volver a ver la animación (pruebas), borrar la fila del usuario:

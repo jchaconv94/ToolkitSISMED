@@ -11,6 +11,7 @@
 import { callSendKeysRpc } from "./sendKeys";
 
 const SQL = "SUPABASE_TEMPORADA_NAVIDENA.sql";
+const INTRO_SQL = "SUPABASE_TEMPORADA_NAVIDENA_ANIMACION.sql";
 const CACHE_KEY = "aura_christmas_season";
 
 export interface SeasonSetting {
@@ -120,15 +121,19 @@ export const seasonApi = {
     try { seasonStore.set(await seasonApi.get()); } catch { /* se queda con la copia */ }
   },
   /**
-   * ¿Es la primera vez que este usuario la ve este año? La primera llamada la deja marcada como
-   * vista. Sin internet o sin el SQL, `false`: mejor no mostrarla que mostrarla en cada ingreso.
+   * ¿Ya vio este año la animación de bienvenida? Sin internet o sin el SQL, `true`: mejor no
+   * mostrarla que mostrarla en cada ingreso.
    */
-  claimIntro: async (year: number): Promise<boolean> => {
+  introSeen: async (year: number): Promise<boolean> => {
     try {
-      return (await callSendKeysRpc<boolean>("app_season_intro_claim", { p_year: year }, "SUPABASE_TEMPORADA_NAVIDENA_ANIMACION.sql")) === true;
+      return (await callSendKeysRpc<boolean>("app_season_intro_seen", { p_year: year }, INTRO_SQL)) !== false;
     } catch {
-      return false;
+      return true;
     }
+  },
+  /** La marca como vista (al abrirse la caja: si el usuario sale de Inicio antes, la verá la próxima vez). */
+  markIntroSeen: async (year: number): Promise<void> => {
+    try { await callSendKeysRpc<boolean>("app_season_intro_claim", { p_year: year }, INTRO_SQL); } catch { /* se intentará la próxima vez */ }
   },
   save: async (enabled: boolean): Promise<SeasonSetting> => {
     const until = enabled ? seasonUntil() : null;

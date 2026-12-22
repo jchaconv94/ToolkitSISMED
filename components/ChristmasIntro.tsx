@@ -11,14 +11,16 @@ import { useChristmas } from "./ChristmasDecor";
  *      debe aparecer sola, sin ningún overlay… el usuario podría hacer clic… o si no, igual espera
  *      un tiempo y solito aparece»).
  *   2. Al abrirse, la noche nevada sale de la caja y cubre la pantalla; crece el arbolito, el
- *      muñeco de nieve salta a su lado y Papá Noel llega caminando con su saco y dice «¡Jo, jo,
- *      jo!». Se detiene con los pies tras un montoncito de nieve (parado, sus piernas se veían
- *      chuecas y no le gustó al usuario).
+ *      muñeco de nieve salta a su lado y Papá Noel llega caminando con su saco, se queda parado y
+ *      dice «¡Jo, jo, jo!» hasta el final (el usuario lo quería visible, no que se borre). Su
+ *      animación es solo un ciclo de pasos y cualquier cuadro deja las piernas chuecas, así que
+ *      parado usa `papa-noel-parado.json`: el mismo dibujo con las piernas rectas y respirando.
  *   3. Una estrella sube y se posa en la punta del árbol, que se enciende (brilla la estrella,
  *      salen los adornos, se prenden los foquitos).
  *   4. «Feliz Navidad» se escribe en el cielo, sin recuadro (el usuario no quería «un cuadrado»),
  *      con el nombre, el mensaje y «¡Gracias!».
- * Una sola vez por usuario y por Navidad, guardado en Supabase (`seasonApi.claimIntro`), con la
+ * Una sola vez por usuario y por Navidad, guardado en Supabase al abrirse la caja (`seasonApi.introSeen` /
+ * `markIntroSeen`: si sale de Inicio sin abrirla, la verá la próxima vez), con la
  * temporada encendida y hasta el 30 de diciembre (desde el 31 sale la bienvenida de Año Nuevo).
  *
  * Los personajes son animaciones Lottie de LottieFiles, gratuitas con la Lottie Simple License
@@ -39,19 +41,20 @@ import { useChristmas } from "./ChristmasDecor";
  */
 
 type LottieData = Record<string, unknown>;
-interface Cast { lottie: typeof import("lottie-web").default; santa: LottieData; tree: LottieData; snowman: LottieData; gift: LottieData }
+interface Cast { lottie: typeof import("lottie-web").default; santa: LottieData; santaStanding: LottieData; tree: LottieData; snowman: LottieData; gift: LottieData }
 
 const loadCast = async (): Promise<Cast> => {
-  const [player, santa, tree, snowman, gift] = await Promise.all([
+  const [player, santa, santaStanding, tree, snowman, gift] = await Promise.all([
     import("lottie-web/build/player/lottie_light"),
     import("../assets/navidad/papa-noel.json"),
+    import("../assets/navidad/papa-noel-parado.json"),
     import("../assets/navidad/arbol.json"),
     import("../assets/navidad/muneco.json"),
     import("../assets/navidad/regalo.json"),
     import("@fontsource/great-vibes/latin-400.css"),
   ]);
   try { await document.fonts?.load('400 64px "Great Vibes"'); } catch { /* sigue con la letra de respaldo */ }
-  return { lottie: player.default, santa: santa.default, tree: tree.default, snowman: snowman.default, gift: gift.default };
+  return { lottie: player.default, santa: santa.default, santaStanding: santaStanding.default, tree: tree.default, snowman: snowman.default, gift: gift.default };
 };
 
 const useReducedMotion = () => {
@@ -66,8 +69,6 @@ const SNOWMAN_BOX = "245 245 302 362";
 const GIFT_BOX = "160 300 380 405";
 /** La tapa de la caja salta en estos cuadros. */
 const GIFT_OPEN: [number, number] = [0, 12];
-/** Cuadro en que Papá Noel queda parado al llegar. */
-const SANTA_STAND = 6;
 /** La caja se abre sola si nadie le hace clic en este tiempo. */
 const AUTO_OPEN_MS = 7000;
 /** Punta del árbol (donde va la estrella), en coordenadas de su lienzo. */
@@ -228,11 +229,11 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>(0);
   const [santaArrived, setSantaArrived] = useState(false);
-  const asked = useRef(false);
+  /** Ya salió en esta visita: no vuelve a salir aunque no se haya podido marcar como vista. */
+  const shown = useRef(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const santaRef = useRef<HTMLDivElement>(null);
-  const santaAnim = useRef<Anim | null>(null);
   const snowmanRef = useRef<HTMLDivElement>(null);
   const giftRef = useRef<HTMLButtonElement>(null);
   const giftAnim = useRef<Anim | null>(null);
@@ -243,20 +244,22 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const engine = useRef<ReturnType<typeof sparkEngine> | null>(null);
 
   useEffect(() => {
-    if (!on || !year || !username || asked.current || !isOnline()) return;
-    asked.current = true;
+    // Sin marca de «ya pregunté»: si la pantalla se vuelve a dibujar a mitad de la consulta, la
+    // consulta anterior se descarta y esta la repite (preguntar no marca nada).
+    if (!on || !year || !username || open || shown.current || !isOnline()) return;
     let alive = true;
     (async () => {
-      // Primero se cargan los dibujos: si fallan, no se marca como vista.
+      if ((await seasonApi.introSeen(year)) || !alive) return;
       let loaded: Cast;
       try { loaded = await loadCast(); } catch { return; }
-      if (!alive || !(await seasonApi.claimIntro(year)) || !alive) return;
+      if (!alive) return;
+      shown.current = true;
       setCast(loaded);
       setPhase(still ? LAST : 0);
       setOpen(true);
     })();
     return () => { alive = false; };
-  }, [on, year, username, still]);
+  }, [on, year, username, still, open]);
 
   const close = useCallback(() => setOpen(false), []);
   const openGift = useCallback(() => setPhase((p) => (p === 0 ? 1 : p)), []);
@@ -287,7 +290,8 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
     if (phase === 0) later(AUTO_OPEN_MS, openGift);
 
     if (phase === 1) {
-      // ¡Se abre! Salta la tapa en un estallido de luz.
+      // ¡Se abre! Desde aquí cuenta como vista. Salta la tapa en un estallido de luz.
+      if (year) void seasonApi.markIntroSeen(year);
       const r = giftRef.current?.getBoundingClientRect();
       giftSpot.current = r ? { x: r.left + r.width / 2, y: r.top + r.height * 0.45 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
       giftAnim.current?.playSegments(GIFT_OPEN, true);
@@ -380,7 +384,7 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
       timers.forEach((t) => window.clearTimeout(t));
       cancelAnimationFrame(raf);
     };
-  }, [open, still, phase, openGift]);
+  }, [open, still, phase, openGift, year]);
 
   useEffect(() => { if (phase === LAST) buttonRef.current?.focus(); }, [phase]);
 
@@ -409,7 +413,7 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
           {STARS.map((s, i) => (
             <span key={i} className="xmas-intro-star absolute rounded-full bg-white" style={{ left: `${s.left}%`, top: `${s.top}%`, width: s.size, height: s.size, animationDelay: `${s.delay}s` }} />
           ))}
-          <span className="absolute right-[9%] top-[9%] h-14 w-14 rounded-full bg-[radial-gradient(circle_at_40%_40%,#fffbea_0%,#fde68a_55%,#f59e0b_100%)] opacity-90 shadow-[0_0_60px_20px_rgba(253,230,138,0.22)] sm:h-20 sm:w-20" />
+          <span className="absolute right-[8%] top-[46%] h-10 w-10 rounded-full sm:right-[9%] sm:top-[9%] bg-[radial-gradient(circle_at_40%_40%,#fffbea_0%,#fde68a_55%,#f59e0b_100%)] opacity-90 shadow-[0_0_60px_20px_rgba(253,230,138,0.22)] sm:h-20 sm:w-20" />
         </div>
 
         {/* Colinas lejanas con pinos y el suelo nevado. */}
@@ -448,13 +452,10 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
             className={`relative ${still ? "" : santaArrived ? "xi-settle" : out ? "xi-walk-in" : "opacity-0"}`}
             onAnimationEnd={(e) => {
               if (e.animationName !== "xi-walk-in") return;
-              santaAnim.current?.goToAndStop(SANTA_STAND, true);
               setSantaArrived(true);
             }}
           >
-            <Character cast={cast} data={cast.santa} viewBox={SANTA_BOX} still={still} stopAt={still ? SANTA_STAND : undefined} animRef={santaAnim} className="-ml-[2vw] h-[35vw] w-[33vw] max-h-[330px] max-w-[310px] md:ml-0 md:h-[32vh] md:w-[30vh]" />
-            {/* Montoncito de nieve que le tapa los pies cuando se queda parado. */}
-            <span className={`absolute inset-x-[6%] bottom-[-3%] h-[30%] rounded-[50%_50%_42%_42%] bg-[radial-gradient(ellipse_at_50%_30%,#ffffff_0%,#eef4fc_60%,#d3e1f3_100%)] shadow-[0_6px_14px_rgba(15,23,42,0.18)] transition-all duration-500 ${still || santaArrived ? "scale-100 opacity-100" : "scale-50 opacity-0"}`} style={{ transformOrigin: "50% 100%" }} />
+            <Character cast={cast} data={still || santaArrived ? cast.santaStanding : cast.santa} viewBox={SANTA_BOX} still={false} className="-ml-[2vw] h-[35vw] w-[33vw] max-h-[330px] max-w-[310px] md:ml-0 md:h-[32vh] md:w-[30vh]" />
             {/* «¡Jo, jo, jo!» */}
             {(still || santaArrived) && (
               <span className="xi-bubble absolute -top-[4%] left-[-8%] whitespace-nowrap rounded-2xl bg-white px-3 py-1.5 text-[15px] font-black text-rose-600 shadow-lg sm:text-[17px]">
