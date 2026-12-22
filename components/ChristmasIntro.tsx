@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Volume2, VolumeX } from "lucide-react";
 import { christmasIntroYear, seasonApi } from "../services/christmasSeason";
 import { isOnline } from "../services/connectivity";
 import { useChristmas } from "./ChristmasDecor";
+import { createChristmasSound, type ChristmasSound } from "./christmasSound";
 
 /**
  * Animación navideña de bienvenida (2026-12-22, ideas del usuario tras varias versiones):
@@ -10,12 +12,14 @@ import { useChristmas } from "./ChristmasDecor";
  *      que salta (pum, pum, pum). Se abre al hacerle clic o sola a los pocos segundos («la cajita
  *      debe aparecer sola, sin ningún overlay… el usuario podría hacer clic… o si no, igual espera
  *      un tiempo y solito aparece»).
- *   2. Al abrirse, la noche nevada sale de la caja y cubre la pantalla, y el arbolito se arma solo
- *      (crece y se decora: la animación que más le gustó al usuario).
- *   3. El trineo con los renos cruza el cielo, llega Papá Noel con su arbolito en la mano y dice
- *      «¡Jo, jo, jo!», y al otro lado se arma solo el muñeco de nieve, que saluda.
- *   4. «Feliz Navidad» se escribe en el cielo, sin recuadro (el usuario no quería «un cuadrado»),
- *      con el nombre, el mensaje y «¡Gracias!».
+ *   2. Al abrirse, la noche nevada sale de la caja y cubre la pantalla: el arbolito se arma solo
+ *      (la animación que más le gustó al usuario), llega Papá Noel con su arbolito en la mano y dice
+ *      «¡Jo, jo, jo!», y aparece el muñeco de nieve saludando (entero: armándose por partes no le
+ *      gustó al usuario).
+ *   3. El trineo con los renos pasa por detrás, a la altura del título, y «Feliz Navidad» se va
+ *      escribiendo detrás de él a medida que avanza (idea del usuario). Sin recuadro (el usuario
+ *      no quería «un cuadrado»). Luego salen el nombre, el mensaje y «¡Gracias!».
+ *   4. Con sonido (pedido del usuario), generado en el navegador: `components/christmasSound.ts`.
  * Una sola vez por usuario y por Navidad, guardado en Supabase al abrirse la caja
  * (`seasonApi.introSeen` / `markIntroSeen`: si sale de Inicio sin abrirla, la verá la próxima vez),
  * con la temporada encendida y hasta el 30 de diciembre (desde el 31 sale la bienvenida de Año Nuevo).
@@ -29,8 +33,8 @@ import { useChristmas } from "./ChristmasDecor";
  *   - Trineo: «Santa Claus Sleigh Ride», de MJ Mograph
  *     (lottiefiles.com/animations/santa-claus-sleigh-ride-i7jdZYVSCd); el cruce del cielo va en CSS.
  *   - Papá Noel: «Santa», de Ника Зенкевич (lottiefiles.com/animations/santa-iXJLgPeDai), sin su fondo.
- *   - Muñeco de nieve: «Snowman», de Nieldan (lottiefiles.com/animations/snowman-vIpoa2Z9s0): se
- *     arma en los cuadros 0 a 124 y luego repite el saludo (124 a 165).
+ *   - Muñeco de nieve: «Snowman», de Nieldan (lottiefiles.com/animations/snowman-vIpoa2Z9s0): solo
+ *     su saludo (cuadros 124 a 165); los cuadros anteriores, donde se arma, no se usan.
  *   - Caja de regalo: la caja y la tapa de «Santa pop-up», de Carol Poon
  *     (lottiefiles.com/free-animation/santa-pop-up-RjxPVWtANn), sin su Papá Noel; la tapa salta en
  *     los cuadros 0 a 12.
@@ -69,11 +73,15 @@ const GIFT_BOX = "160 300 380 405";
 /** Cuadros de cada animación: lo que pasa una vez y lo que se repite después. */
 const TREE_BUILD: [number, number] = [0, 80];
 const TREE_LOOP: [number, number] = [80, 450];
-const SNOWMAN_BUILD: [number, number] = [0, 124];
 const SNOWMAN_LOOP: [number, number] = [124, 165];
 const GIFT_OPEN: [number, number] = [0, 12];
 /** La caja se abre sola si nadie le hace clic en este tiempo. */
 const AUTO_OPEN_MS = 7000;
+/** La caja salta cada 2,2 s y toca la nieve en estos momentos (los de `xi-gift-hop` en index.css). */
+const HOP_CYCLE_MS = 2200;
+const HOP_LANDINGS_MS = [418, 682, 990];
+/** Lo que tarda el trineo en cruzar (`xi-sleigh` en index.css). */
+const SLEIGH_MS = 5200;
 
 type Anim = ReturnType<Cast["lottie"]["loadAnimation"]>;
 
@@ -229,11 +237,11 @@ const pine = (x: number, base: number, h: number) =>
   `M${x},${base - h} L${x - h * 0.32},${base - h * 0.45} L${x - h * 0.16},${base - h * 0.45} L${x - h * 0.42},${base} L${x + h * 0.42},${base} L${x + h * 0.16},${base - h * 0.45} L${x + h * 0.32},${base - h * 0.45} Z`;
 
 /**
- * 0 la caja salta sola en Inicio · 1 se abre · 2 sale la noche y se arma el árbol · 3 cruza el
- * trineo · 4 llega Papá Noel · 5 se arma el muñeco · 6 «Feliz Navidad» · 7 mensaje.
+ * 0 la caja salta sola en Inicio · 1 se abre · 2 sale la noche: se arma el árbol, llegan Papá Noel
+ * y el muñeco · 3 pasa el trineo escribiendo «Feliz Navidad» · 4 mensaje.
  */
-type Phase = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
-const LAST: Phase = 7;
+type Phase = 0 | 1 | 2 | 3 | 4;
+const LAST: Phase = 4;
 
 export const ChristmasIntro: React.FC<{ username: string; firstName: string }> = ({ username, firstName }) => {
   const on = useChristmas();
@@ -242,10 +250,12 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const [cast, setCast] = useState<Cast | null>(null);
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>(0);
+  const [muted, setMuted] = useState(false);
   /** Ya salió en esta visita: no vuelve a salir aunque no se haya podido marcar como vista. */
   const shown = useRef(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const santaRef = useRef<HTMLDivElement>(null);
+  const snowmanRef = useRef<HTMLDivElement>(null);
   const sleighRef = useRef<HTMLDivElement>(null);
   const giftRef = useRef<HTMLButtonElement>(null);
   const giftAnim = useRef<Anim | null>(null);
@@ -253,6 +263,7 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const titleRef = useRef<HTMLHeadingElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const engine = useRef<ReturnType<typeof sparkEngine> | null>(null);
+  const sound = useRef<ChristmasSound | null>(null);
 
   useEffect(() => {
     // Sin marca de «ya pregunté»: si la pantalla se vuelve a dibujar a mitad de la consulta, la
@@ -273,7 +284,31 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   }, [on, year, username, still, open]);
 
   const close = useCallback(() => setOpen(false), []);
-  const openGift = useCallback(() => setPhase((p) => (p === 0 ? 1 : p)), []);
+  /** Abrir la caja. Con el clic el navegador ya deja sonar; si se abre sola, se intenta igual. */
+  const openGift = useCallback(() => {
+    sound.current?.unlock();
+    setPhase((p) => (p === 0 ? 1 : p));
+  }, []);
+  const toggleMute = useCallback(() => {
+    setMuted((m) => {
+      sound.current?.unlock();
+      sound.current?.setMuted(!m);
+      return !m;
+    });
+  }, []);
+
+  // Sonido mientras está abierta; se apaga al cerrar.
+  useEffect(() => {
+    if (!open || still) return;
+    const s = createChristmasSound();
+    sound.current = s;
+    // Si el usuario ya hizo clic en la página (al iniciar sesión), el navegador deja sonar desde ya.
+    s.unlock();
+    return () => {
+      s.stop();
+      sound.current = null;
+    };
+  }, [open, still]);
 
   // Tecla Esc (cuando ya está abierta) y chispas.
   useEffect(() => {
@@ -297,8 +332,15 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
     const timers: number[] = [];
     const later = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms));
     let raf = 0;
+    let interval = 0;
 
-    if (phase === 0) later(AUTO_OPEN_MS, openGift);
+    if (phase === 0) {
+      // Un golpecito cada vez que la caja cae en la nieve.
+      const hop = () => HOP_LANDINGS_MS.forEach((ms) => later(ms, () => sound.current?.thump()));
+      hop();
+      interval = window.setInterval(hop, HOP_CYCLE_MS);
+      later(AUTO_OPEN_MS, openGift);
+    }
 
     if (phase === 1) {
       // ¡Se abre! Desde aquí cuenta como vista. Salta la tapa en un estallido de luz.
@@ -306,6 +348,7 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
       const r = giftRef.current?.getBoundingClientRect();
       giftSpot.current = r ? { x: r.left + r.width / 2, y: r.top + r.height * 0.45 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
       giftAnim.current?.playSegments(GIFT_OPEN, true);
+      sound.current?.chime();
       later(120, () => {
         const p = giftSpot.current!;
         engine.current?.burst(p.x, p.y, 150, 7, [48, 55, 0, 140, 200, 330]);
@@ -314,61 +357,55 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
       later(450, () => setPhase(2));
     }
 
-    // Mientras sale la noche, el árbol se arma solo.
-    if (phase === 2) later(3000, () => setPhase(3));
+    if (phase === 2) {
+      // Suena la cajita musical; el árbol se arma y llegan Papá Noel y el muñeco en un destello.
+      later(500, () => sound.current?.melody());
+      const flash = (el: HTMLElement | null) => {
+        const r = el?.getBoundingClientRect();
+        if (r) engine.current?.burst(r.left + r.width / 2, r.top + r.height * 0.55, 80, 4.2, [48, 0, 50, 200]);
+        sound.current?.twinkle();
+      };
+      later(1050, () => flash(santaRef.current));
+      later(1650, () => flash(snowmanRef.current));
+      later(3100, () => setPhase(3));
+    }
 
     if (phase === 3) {
-      // El trineo cruza el cielo dejando una estela de chispas detrás de los renos.
-      const step = () => {
-        const r = sleighRef.current?.getBoundingClientRect();
-        if (r && r.right > 0 && r.left < window.innerWidth) engine.current?.trail(r.left + r.width * 0.12, r.top + r.height * 0.72);
-        raf = requestAnimationFrame(step);
-      };
-      raf = requestAnimationFrame(step);
-      later(2300, () => setPhase(4));
-    }
-
-    if (phase === 4) {
-      // Llega Papá Noel en un destello.
-      later(80, () => {
-        const r = santaRef.current?.getBoundingClientRect();
-        if (r) engine.current?.burst(r.left + r.width / 2, r.top + r.height * 0.55, 90, 4.5, [48, 0, 50, 200]);
-      });
-      // La estela del trineo sigue hasta que sale de la pantalla.
-      const step = () => {
-        const r = sleighRef.current?.getBoundingClientRect();
-        if (r && r.right > 0 && r.left < window.innerWidth) {
-          engine.current?.trail(r.left + r.width * 0.12, r.top + r.height * 0.72);
-          raf = requestAnimationFrame(step);
-        }
-      };
-      raf = requestAnimationFrame(step);
-      later(1500, () => setPhase(5));
-    }
-
-    // El muñeco se arma solo (unos 4 s); el saludo empieza a escribirse mientras termina.
-    if (phase === 5) later(2600, () => setPhase(6));
-
-    if (phase === 6) {
-      // La pluma de chispas recorre «Feliz Navidad» mientras se escribe.
-      const r = titleRef.current?.getBoundingClientRect();
-      if (r) {
-        const duration = 1900;
-        const t0 = performance.now();
-        const step = (now: number) => {
-          const t = Math.min(1, (now - t0) / duration);
-          const x = r.left + r.width * t;
-          const y = r.top + r.height * (0.45 + 0.18 * Math.sin(t * Math.PI * 6));
-          engine.current?.trail(x, y);
-          if (t < 1) raf = requestAnimationFrame(step);
-        };
-        raf = requestAnimationFrame(step);
+      // El trineo pasa a la altura del título y «Feliz Navidad» se escribe detrás de él.
+      const title = titleRef.current;
+      const sleigh = sleighRef.current;
+      if (title && sleigh) {
+        const t = title.getBoundingClientRect();
+        sleigh.style.top = `${t.top + t.height * 0.5 - sleigh.offsetHeight * 0.62}px`;
       }
-      later(2000, () => setPhase(7));
+      sound.current?.sleighBells(SLEIGH_MS / 1000);
+      let lastTwinkle = 0;
+      const step = (now: number) => {
+        const r = sleighRef.current?.getBoundingClientRect();
+        const tr = titleRef.current?.getBoundingClientRect();
+        if (r && tr && titleRef.current) {
+          // Lo escrito llega hasta la parte de atrás del trineo.
+          const edge = r.left + r.width * 0.16;
+          const frac = Math.max(0, Math.min(1, (edge - tr.left) / tr.width));
+          titleRef.current.style.clipPath = `inset(-30% ${((1 - frac) * 100).toFixed(2)}% -30% -5%)`;
+          if (frac > 0 && frac < 1) {
+            engine.current?.trail(edge, tr.top + tr.height * (0.4 + 0.25 * Math.random()));
+            if (now - lastTwinkle > 160) {
+              lastTwinkle = now;
+              sound.current?.twinkle();
+            }
+          }
+          if (r.right > 0 && r.left < window.innerWidth) engine.current?.trail(r.left + r.width * 0.12, r.top + r.height * 0.72);
+        }
+        raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
+      later(SLEIGH_MS + 150, () => setPhase(4));
     }
 
     return () => {
       timers.forEach((t) => window.clearTimeout(t));
+      window.clearInterval(interval);
       cancelAnimationFrame(raf);
     };
   }, [open, still, phase, openGift, year]);
@@ -377,8 +414,7 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
 
   if (!open || !cast) return null;
   const night = still || phase >= 2;
-  const santaIn = still || phase >= 4;
-  const snowmanIn = still || phase >= 5;
+  const cast3 = still || phase >= 2;
   const spot = giftSpot.current;
   const reveal = spot ? `${spot.x}px ${spot.y}px` : "50% 50%";
 
@@ -413,23 +449,23 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
         <div aria-hidden="true" className="absolute inset-x-[-10%] bottom-[-14vh] h-[34vh] rounded-[50%] bg-[radial-gradient(ellipse_at_50%_20%,#ffffff_0%,#e2ecf9_55%,#b9cde8_100%)] shadow-[0_-10px_60px_rgba(186,230,253,0.25)]" />
 
         {/* El trineo con los renos cruza el cielo. */}
-        {!still && phase >= 3 && (
-          <div ref={sleighRef} aria-hidden="true" className="xi-sleigh absolute left-0 top-[20vh] w-[52vw] max-w-[560px] md:top-[28vh] md:w-[36vw]">
+        {!still && phase === 3 && (
+          <div ref={sleighRef} aria-hidden="true" className="xi-sleigh absolute left-0 top-[6vh] w-[48vw] max-w-[460px] md:w-[30vw]">
             <Character cast={cast} data={cast.sleigh} viewBox={SLEIGH_BOX} play still={false} className="aspect-[59/31] w-full" />
           </div>
         )}
 
         {/* Personajes en la nieve. */}
         <div aria-hidden="true" className="absolute inset-x-0 bottom-[11vh] flex items-end justify-center gap-[1vw] px-2">
-          <div className={snowmanIn ? "" : "opacity-0"}>
-            <Character cast={cast} data={cast.snowman} viewBox={SNOWMAN_BOX} play={snowmanIn} still={still} intro={SNOWMAN_BUILD} loop={SNOWMAN_LOOP} stillAt={SNOWMAN_LOOP[0]} className="-mr-[2vw] h-[34vw] w-[30vw] max-h-[320px] max-w-[280px] md:mr-0 md:h-[30vh] md:w-[26vh]" />
+          <div ref={snowmanRef} className={still ? "" : cast3 ? "xi-pop xi-pop-late" : "opacity-0"}>
+            <Character cast={cast} data={cast.snowman} viewBox={SNOWMAN_BOX} play={cast3} still={still} loop={SNOWMAN_LOOP} stopAt={SNOWMAN_LOOP[0]} className="-mr-[2vw] h-[34vw] w-[30vw] max-h-[320px] max-w-[280px] md:mr-0 md:h-[30vh] md:w-[26vh]" />
           </div>
           <div className={night ? "" : "opacity-0"}>
             <Character cast={cast} data={cast.tree} viewBox={TREE_BOX} play={night} still={still} intro={TREE_BUILD} loop={TREE_LOOP} stillAt={TREE_BUILD[1]} className="h-[58vw] w-[49vw] max-h-[520px] max-w-[440px] md:h-[50vh] md:w-[42vh]" />
           </div>
-          <div ref={santaRef} className={`relative ${still ? "" : santaIn ? "xi-santa-pop" : "opacity-0"}`}>
-            <Character cast={cast} data={cast.santa} viewBox={SANTA_BOX} play={santaIn} still={still} className="-ml-[2vw] h-[34vw] w-[34vw] max-h-[380px] max-w-[380px] md:ml-0 md:h-[35vh] md:w-[35vh]" />
-            {santaIn && (
+          <div ref={santaRef} className={`relative ${still ? "" : cast3 ? "xi-pop" : "opacity-0"}`}>
+            <Character cast={cast} data={cast.santa} viewBox={SANTA_BOX} play={cast3} still={still} className="-ml-[2vw] h-[34vw] w-[34vw] max-h-[380px] max-w-[380px] md:ml-0 md:h-[35vh] md:w-[35vh]" />
+            {cast3 && (
               <span className="xi-bubble absolute -top-[6%] left-[-6%] whitespace-nowrap rounded-2xl bg-white px-3 py-1.5 text-[15px] font-black text-rose-600 shadow-lg sm:text-[17px]">
                 ¡Jo, jo, jo!
                 <span className="absolute -bottom-1.5 right-6 h-3 w-3 rotate-45 bg-white" />
@@ -466,7 +502,7 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
           <h2
             id="xmas-intro-title"
             ref={titleRef}
-            className={`xi-title ${phase >= 6 ? "xi-title-in" : ""}`}
+            className={`xi-title ${phase >= LAST ? "xi-title-done" : ""}`}
             style={{ fontFamily: '"Great Vibes", "Brush Script MT", cursive' }}
           >
             Feliz Navidad
@@ -487,6 +523,19 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
             </button>
           </div>
         </div>
+
+        {/* Sonido. */}
+        {!still && phase >= 1 && (
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-label={muted ? "Activar el sonido" : "Silenciar"}
+            title={muted ? "Activar el sonido" : "Silenciar"}
+            className="absolute left-4 top-4 z-10 grid h-10 w-10 place-items-center rounded-xl bg-white/10 text-white ring-1 ring-white/25 backdrop-blur transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/40"
+          >
+            {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+          </button>
+        )}
 
         {/* Saltar, hasta que aparece el mensaje. */}
         {phase >= 2 && phase < LAST && (
