@@ -58,6 +58,18 @@ export const fireworksYear = (date: Date = new Date()): number | null => {
   return null;
 };
 
+/**
+ * Animación navideña de bienvenida (pedido del usuario del 2026-12-22): una sola vez por usuario y
+ * por Navidad, guardado en Supabase (`SUPABASE_TEMPORADA_NAVIDENA_ANIMACION.sql`) para que no
+ * vuelva a salir en otra PC o en el celular. Sale en diciembre hasta el 30: desde el 31 le toca a
+ * la bienvenida de Año Nuevo. Fuera de esas fechas, `null`.
+ */
+export const christmasIntroYear = (date: Date = new Date()): number | null => {
+  const today = limaIsoDate(date);
+  const md = today.slice(5);
+  return md >= "12-01" && md <= "12-30" ? Number(today.slice(0, 4)) : null;
+};
+
 const fireworksKey = (username: string, year: number) => `aura_fireworks_${username.toLowerCase()}_${year}`;
 
 /** ¿Ya los vio este usuario en este equipo? Si no se puede leer el almacenamiento, se dan por vistos. */
@@ -106,6 +118,17 @@ export const seasonApi = {
   /** Al iniciar sesión: si no se puede leer (sin internet, sin el SQL), se queda con lo último leído. */
   refresh: async () => {
     try { seasonStore.set(await seasonApi.get()); } catch { /* se queda con la copia */ }
+  },
+  /**
+   * ¿Es la primera vez que este usuario la ve este año? La primera llamada la deja marcada como
+   * vista. Sin internet o sin el SQL, `false`: mejor no mostrarla que mostrarla en cada ingreso.
+   */
+  claimIntro: async (year: number): Promise<boolean> => {
+    try {
+      return (await callSendKeysRpc<boolean>("app_season_intro_claim", { p_year: year }, "SUPABASE_TEMPORADA_NAVIDENA_ANIMACION.sql")) === true;
+    } catch {
+      return false;
+    }
   },
   save: async (enabled: boolean): Promise<SeasonSetting> => {
     const until = enabled ? seasonUntil() : null;
