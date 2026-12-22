@@ -35,28 +35,32 @@ import { createChristmasSound, type ChristmasSound } from "./christmasSound";
  *   - Papá Noel: «Santa», de Ника Зенкевич (lottiefiles.com/animations/santa-iXJLgPeDai), sin su fondo.
  *   - Muñeco de nieve: «Snowman», de Nieldan (lottiefiles.com/animations/snowman-vIpoa2Z9s0): solo
  *     su saludo (cuadros 124 a 165); los cuadros anteriores, donde se arma, no se usan.
- *   - Caja de regalo: la caja y la tapa de «Santa pop-up», de Carol Poon
- *     (lottiefiles.com/free-animation/santa-pop-up-RjxPVWtANn), sin su Papá Noel; la tapa salta en
- *     los cuadros 0 a 12.
+ *   - Caja de regalo: «Birthday Gift», de Isaree Sook, pasada a rojo con moño dorado y sin su
+ *     confeti: se abre en los cuadros 29 a 64 (salta la tapa y cae adelante) y se queda abierta.
+ *   - Lo que sale de la caja: los adornos de «Xmas Gift», de Saad Ali Naseer
+ *     (lottiefiles.com/free-animation/xmas-gift-animation-AgWG2Eynkf), sin su caja: un arbolito, una
+ *     esfera, una campana y un bastón suben con su luz (cuadros 30 a 57) y flotan (57 a 135).
+ *     El usuario eligió así la caja: «la 2, pero con el estilo de la 3».
  * El texto usa Great Vibes (OFL). Todo va dentro de la app, así que funciona sin internet, y se
  * carga solo cuando la animación va a salir.
  */
 
 type LottieData = Record<string, unknown>;
-interface Cast { lottie: typeof import("lottie-web").default; tree: LottieData; sleigh: LottieData; santa: LottieData; snowman: LottieData; gift: LottieData }
+interface Cast { lottie: typeof import("lottie-web").default; tree: LottieData; sleigh: LottieData; santa: LottieData; snowman: LottieData; gift: LottieData; ornaments: LottieData }
 
 const loadCast = async (): Promise<Cast> => {
-  const [player, tree, sleigh, santa, snowman, gift] = await Promise.all([
+  const [player, tree, sleigh, santa, snowman, gift, ornaments] = await Promise.all([
     import("lottie-web/build/player/lottie_light"),
     import("../assets/navidad/arbol.json"),
     import("../assets/navidad/trineo.json"),
     import("../assets/navidad/papa-noel.json"),
     import("../assets/navidad/muneco.json"),
     import("../assets/navidad/regalo.json"),
+    import("../assets/navidad/adornos.json"),
     import("@fontsource/great-vibes/latin-400.css"),
   ]);
   try { await document.fonts?.load('400 64px "Great Vibes"'); } catch { /* sigue con la letra de respaldo */ }
-  return { lottie: player.default, tree: tree.default, sleigh: sleigh.default, santa: santa.default, snowman: snowman.default, gift: gift.default };
+  return { lottie: player.default, tree: tree.default, sleigh: sleigh.default, santa: santa.default, snowman: snowman.default, gift: gift.default, ornaments: ornaments.default };
 };
 
 const useReducedMotion = () => {
@@ -69,12 +73,15 @@ const TREE_BOX = "110 -10 770 910";
 const SANTA_BOX = "80 30 435 440";
 const SNOWMAN_BOX = "180 150 670 770";
 const SLEIGH_BOX = "100 120 590 310";
-const GIFT_BOX = "160 300 380 405";
+const GIFT_BOX = "300 60 2400 2840";
+const ORNAMENTS_BOX = "0 0 300 300";
 /** Cuadros de cada animación: lo que pasa una vez y lo que se repite después. */
 const TREE_BUILD: [number, number] = [0, 80];
 const TREE_LOOP: [number, number] = [80, 450];
 const SNOWMAN_LOOP: [number, number] = [124, 165];
-const GIFT_OPEN: [number, number] = [0, 12];
+const GIFT_OPEN: [number, number] = [29, 64];
+const ORNAMENTS_RISE: [number, number] = [30, 57];
+const ORNAMENTS_FLOAT: [number, number] = [57, 135];
 /** La caja se abre sola si nadie le hace clic en este tiempo. */
 const AUTO_OPEN_MS = 7000;
 /** La caja salta cada 2,2 s y toca la nieve en estos momentos (los de `xi-gift-hop` en index.css). */
@@ -87,13 +94,14 @@ type Anim = ReturnType<Cast["lottie"]["loadAnimation"]>;
 
 /**
  * Un personaje. Quieto en `stopAt` hasta que `play` se enciende; entonces hace `intro` una vez y
- * repite `loop` (o toda la animación). Con `still` (menos movimiento) queda quieto en `stillAt`.
+ * repite `loop` (o toda la animación); con `hold`, se queda en el último cuadro de `intro`.
+ * Con `still` (menos movimiento) queda quieto en `stillAt`.
  */
 const Character: React.FC<{
   cast: Cast; data: LottieData; viewBox: string; play: boolean; still: boolean;
-  intro?: [number, number]; loop?: [number, number]; stopAt?: number; stillAt?: number;
+  intro?: [number, number]; loop?: [number, number]; hold?: boolean; stopAt?: number; stillAt?: number;
   animRef?: React.MutableRefObject<Anim | null>; className?: string;
-}> = ({ cast, data, viewBox, play, still, intro, loop, stopAt = 0, stillAt, animRef, className }) => {
+}> = ({ cast, data, viewBox, play, still, intro, loop, hold, stopAt = 0, stillAt, animRef, className }) => {
   const ref = useRef<HTMLDivElement>(null);
   const anim = useRef<Anim | null>(null);
   useEffect(() => {
@@ -128,7 +136,7 @@ const Character: React.FC<{
       const done = () => {
         if (!pending) return;
         pending = false;
-        repeat();
+        if (!hold) repeat();
       };
       a.addEventListener("complete", done);
       a.playSegments(intro, true);
@@ -136,7 +144,7 @@ const Character: React.FC<{
       return () => { pending = false; };
     }
     repeat();
-  }, [play, still, intro, loop]);
+  }, [play, still, intro, loop, hold]);
   return <div ref={ref} aria-hidden="true" className={className} />;
 };
 
@@ -250,6 +258,8 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const [cast, setCast] = useState<Cast | null>(null);
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>(0);
+  /** La tapa ya saltó: desde ahí suben los adornos. */
+  const [lidUp, setLidUp] = useState(false);
   const [muted, setMuted] = useState(false);
   /** Ya salió en esta visita: no vuelve a salir aunque no se haya podido marcar como vista. */
   const shown = useRef(false);
@@ -258,7 +268,6 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const snowmanRef = useRef<HTMLDivElement>(null);
   const sleighRef = useRef<HTMLDivElement>(null);
   const giftRef = useRef<HTMLButtonElement>(null);
-  const giftAnim = useRef<Anim | null>(null);
   const giftSpot = useRef<{ x: number; y: number } | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -347,14 +356,16 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
       if (year) void seasonApi.markIntroSeen(year);
       const r = giftRef.current?.getBoundingClientRect();
       giftSpot.current = r ? { x: r.left + r.width / 2, y: r.top + r.height * 0.45 } : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
-      giftAnim.current?.playSegments(GIFT_OPEN, true);
       sound.current?.chime();
-      later(120, () => {
+      // La tapa salta hacia el cuadro 38 (unos 0,3 s) y empiezan a subir los adornos.
+      later(260, () => {
         const p = giftSpot.current!;
-        engine.current?.burst(p.x, p.y, 150, 7, [48, 55, 0, 140, 200, 330]);
+        setLidUp(true);
+        engine.current?.burst(p.x, p.y, 70, 7, [48, 55, 0, 140, 200, 330]);
         engine.current?.burst(p.x, p.y, 50, 2.4, [50]);
       });
-      later(450, () => setPhase(2));
+      // Se deja ver un momento cómo salen los adornos antes de que llegue la noche.
+      later(1300, () => setPhase(2));
     }
 
     if (phase === 2) {
@@ -556,7 +567,33 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
             className={`group pointer-events-auto relative flex flex-col items-center focus-visible:outline-none ${phase === 0 ? "xi-gift-hop cursor-pointer" : ""} ${phase >= 2 ? "xi-gift-gone" : ""}`}
           >
             <span aria-hidden="true" className="absolute inset-x-[12%] bottom-[16%] top-[34%] rounded-full bg-amber-300/70 blur-2xl" />
-            <Character cast={cast} data={cast.gift} viewBox={GIFT_BOX} play={false} still={false} animRef={giftAnim} className="relative h-[42vw] w-[39vw] max-h-[250px] max-w-[235px] drop-shadow-[0_18px_24px_rgba(15,23,42,0.35)] transition-transform group-hover:scale-105 md:h-[28vh] md:w-[26.5vh]" />
+            <div className="relative h-[46vw] w-[43vw] max-h-[300px] max-w-[280px] transition-transform group-hover:scale-105 md:h-[32vh] md:w-[30vh]">
+              {/* Lo que sale de la caja va detrás de ella: la luz y los adornos suben desde su boca. */}
+              {lidUp && (
+                <Character
+                  cast={cast}
+                  data={cast.ornaments}
+                  viewBox={ORNAMENTS_BOX}
+                  play
+                  still={false}
+                  stopAt={ORNAMENTS_RISE[0]}
+                  intro={ORNAMENTS_RISE}
+                  loop={ORNAMENTS_FLOAT}
+                  className="absolute left-1/2 top-[47%] aspect-square h-[150%] -translate-x-1/2 -translate-y-1/2 [&_svg]:!overflow-visible"
+                />
+              )}
+              <Character
+                cast={cast}
+                data={cast.gift}
+                viewBox={GIFT_BOX}
+                play={phase >= 1}
+                still={false}
+                stopAt={0}
+                intro={GIFT_OPEN}
+                hold
+                className="relative h-full w-full drop-shadow-[0_18px_24px_rgba(15,23,42,0.35)] [&_svg]:!overflow-visible"
+              />
+            </div>
             <span aria-hidden="true" className="xi-gift-shadow mt-[-6px] h-3 w-[55%] rounded-[50%] bg-slate-900/25 blur-[2px]" />
             {phase === 0 && (
               <span className="mt-3 rounded-full bg-white/95 px-4 py-1.5 text-[13px] font-bold text-rose-600 shadow-lg ring-1 ring-rose-100">

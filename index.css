@@ -248,7 +248,7 @@ body {
   0%, 8%, 19%, 31%, 45%, 100% { transform: scaleX(1); opacity: 1; }
   13%, 25% { transform: scaleX(.75); opacity: .6; } 38% { transform: scaleX(.7); opacity: .5; }
 }
-.xi-gift-gone { animation: xi-gift-gone .6s ease-in .15s both; }
+.xi-gift-gone { animation: xi-gift-gone .7s ease-in 1.3s both; }
 @keyframes xi-gift-gone { to { opacity: 0; transform: scale(.3); } }
 
 /* El globo de «¡Jo, jo, jo!»: aparece y se queda; cada tanto da un saltito, como si lo volviera a decir. */
