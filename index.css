@@ -241,9 +241,26 @@ body {
 @keyframes xi-bulb-twinkle { 0%, 100% { filter: brightness(1) drop-shadow(0 0 4px currentColor) drop-shadow(0 0 10px currentColor); } 50% { filter: brightness(.55) drop-shadow(0 0 1px currentColor); } }
 .xi-bulb { transform-box: fill-box; transform-origin: center; }
 
-/* Papá Noel aparece de la nada. */
-.xi-santa-in { transform-origin: 50% 100%; animation: xi-poof .9s cubic-bezier(.2, 1.4, .4, 1) both; }
-@keyframes xi-poof { 0% { opacity: 0; transform: scale(0); filter: blur(10px) brightness(3); } 55% { opacity: 1; transform: scale(1.12); filter: blur(0) brightness(1.6); } 100% { opacity: 1; transform: scale(1); filter: none; } }
+/* El arbolito se dibuja de abajo arriba. */
+.xi-tree { clip-path: inset(100% -20% 0 -20%); }
+.xi-tree.xi-drawn { clip-path: inset(-20% -20% 0 -20%); transition: clip-path 1.4s cubic-bezier(.4, 0, .3, 1); }
+
+/* El regalo cae y rebota en la nieve (pum, pum, pum) antes de abrirse. */
+.xi-gift-drop { transform-origin: 50% 100%; animation: xi-gift-drop 1.8s linear both; }
+@keyframes xi-gift-drop {
+  0% { transform: translateY(-80vh); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+  42% { transform: translateY(0) scale(1.14, .82); animation-timing-function: cubic-bezier(0, .55, .45, 1); }
+  54% { transform: translateY(-13vh) scale(.96, 1.05); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+  66% { transform: translateY(0) scale(1.1, .88); animation-timing-function: cubic-bezier(0, .55, .45, 1); }
+  75% { transform: translateY(-5vh) scale(.98, 1.02); animation-timing-function: cubic-bezier(.55, 0, 1, .45); }
+  84% { transform: translateY(0) scale(1.05, .94); }
+  92% { transform: translateY(0) scale(.98, 1.02); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+/* El muñeco de nieve sale de la nieve al costado. */
+.xi-snowman-in { transform-origin: 50% 100%; animation: xi-pop-up .9s cubic-bezier(.2, 1.5, .4, 1) .6s both; }
+@keyframes xi-pop-up { 0% { opacity: 0; transform: translateY(40%) scale(.4); } 100% { opacity: 1; transform: none; } }
 
 /* «Feliz Navidad» se escribe en el cielo, sin recuadro. */
 .xi-title {
@@ -264,6 +281,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .xi-title { clip-path: none; }
-  .xi-tree-art, .xi-lit .xi-star, .xi-lit .xi-orn, .xi-lit .xi-bulb, .xi-santa-in, .xi-title-in { animation: none; transition: none; }
+  .xi-tree, .xi-tree-art, .xi-lit .xi-star, .xi-lit .xi-orn, .xi-lit .xi-bulb, .xi-gift-drop, .xi-snowman-in, .xi-title-in { animation: none; transition: none; }
+  .xi-tree { clip-path: none; }
   .xi-lit .xi-star, .xi-lit .xi-orn, .xi-lit .xi-bulb { opacity: 1; }
 }
