@@ -16,8 +16,8 @@
  * borran las copias viejas (se conserva la anterior, por si una pestaña abierta la usa).
  */
 
-const VERSION = "20261222230129-5e8df9ad34";
-const PRECACHE = ["apple-touch-icon.png","assets/NotoSans-Bold-axMicgqH.ttf","assets/NotoSans-Regular-Dpf_lrdO.ttf","assets/adornos-AYdu6R7X.js","assets/arbol-CUSMKKmN.js","assets/availabilityExport.worker-8juQMcf_.js","assets/great-vibes-latin-400-normal-BAZ173uY.woff","assets/great-vibes-latin-400-normal-q5-78SH_.woff2","assets/guidesReview.worker-C3X_y6LA.js","assets/html2canvas.esm-QH1iLAAe.js","assets/index-DyV7VE9x.js","assets/index-ZY26SpDD.css","assets/index.es-UPK5dXwA.js","assets/latin-400-BPLEjYlq.css","assets/lottie_light-CJM_mFPN.js","assets/muneco-DE9Z1uQG.js","assets/musica-CW-MfV1r.mp3","assets/papa-noel-BJk5U2bk.js","assets/purify.es-C_uT9hQ1.js","assets/regalo-D94iybJ8.js","assets/sismed-DMKEOFKe.jpg","assets/tformdetReader.worker-DbGLFKbR.js","assets/trineo-f5g5UPiZ.js","favicon.svg","icon-192.png","icon-512.png","icon-maskable-512.png","index.html","manifest.webmanifest"];
+const VERSION = "20261222231100-d90ae1807f";
+const PRECACHE = ["apple-touch-icon.png","assets/NotoSans-Bold-axMicgqH.ttf","assets/NotoSans-Regular-Dpf_lrdO.ttf","assets/adornos-AYdu6R7X.js","assets/arbol-CUSMKKmN.js","assets/availabilityExport.worker-8juQMcf_.js","assets/great-vibes-latin-400-normal-BAZ173uY.woff","assets/great-vibes-latin-400-normal-q5-78SH_.woff2","assets/guidesReview.worker-C3X_y6LA.js","assets/html2canvas.esm-QH1iLAAe.js","assets/index-B0XSncM4.css","assets/index-DzeHNbUR.js","assets/index.es-D8r_OW3i.js","assets/latin-400-BPLEjYlq.css","assets/lottie_light-CHFJQLEG.js","assets/muneco-DE9Z1uQG.js","assets/musica-CW-MfV1r.mp3","assets/papa-noel-BJk5U2bk.js","assets/purify.es-C_uT9hQ1.js","assets/regalo-D94iybJ8.js","assets/sismed-DMKEOFKe.jpg","assets/tformdetReader.worker-DbGLFKbR.js","assets/trineo-f5g5UPiZ.js","favicon.svg","icon-192.png","icon-512.png","icon-maskable-512.png","index.html","manifest.webmanifest"];
 
 const APP_PREFIX = "toolkit-sismed-app-";
 const APP_CACHE = APP_PREFIX + VERSION;
