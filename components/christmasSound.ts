@@ -1,10 +1,16 @@
+import musicUrl from "../assets/navidad/musica.mp3";
+
 /**
- * Sonidos de la animación navideña (2026-12-22, pedido del usuario: «que tenga sonido»). Se
- * generan con Web Audio en el navegador, sin archivos: funcionan sin internet y no hay licencias.
+ * Sonidos de la animación navideña (2026-12-22, pedido del usuario: «que tenga sonido»). Los
+ * efectos se generan con Web Audio en el navegador; la música es una grabación.
  *
  *   - `thump`: el golpecito de la caja al caer en cada salto.
  *   - `chime`: el repique mágico al abrirse la caja.
- *   - `melody`: «Jingle Bells» (James Lord Pierpont, 1857, dominio público) como cajita musical.
+ *   - `melody`: la música, `assets/navidad/musica.mp3` (unos 30 s que se apagan solos). Es
+ *     «We Wish You a Merry Christmas» (villancico inglés tradicional, dominio público) arreglado
+ *     para la app con celesta, flauta, oboe, cuerdas, arpa, cornos y cascabeles, y tocado con los
+ *     instrumentos grabados de MuseScore General (licencia MIT). El usuario la eligió entre cinco
+ *     («la A está chévere»); rechazó la cajita musical generada aquí y dos grabaciones de bandas.
  *   - `sleighBells`: cascabeles que cruzan de izquierda a derecha con el trineo.
  *   - `twinkle`: un destello suelto (cada letra que se escribe).
  *
@@ -21,17 +27,14 @@ const NOTE: Record<string, number> = {
   C4: 261.63, G4: 392, F4: 349.23, A4: 440,
 };
 
-/** Estribillo de «Jingle Bells»: nota y duración en tiempos. */
-const JINGLE: Array<[string, number]> = [
-  ["E5", 1], ["E5", 1], ["E5", 2],
-  ["E5", 1], ["E5", 1], ["E5", 2],
-  ["E5", 1], ["G5", 1], ["C5", 1.5], ["D5", 0.5], ["E5", 4],
-  ["F5", 1], ["F5", 1], ["F5", 1.5], ["F5", 0.5],
-  ["F5", 1], ["E5", 1], ["E5", 1], ["E5", 0.5], ["E5", 0.5],
-  ["E5", 1], ["D5", 1], ["D5", 1], ["E5", 1], ["D5", 2], ["G5", 2],
-];
-/** Bajo sencillo, una nota por compás (4 tiempos). */
-const BASS = ["C4", "C4", "C4", "C4", "F4", "C4", "G4", "C4"];
+/** La música se descarga una sola vez por visita (va dentro de la app: también sin internet). */
+let musicBytes: Promise<ArrayBuffer | null> | null = null;
+const loadMusic = () => {
+  musicBytes ??= fetch(musicUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => null);
+  return musicBytes;
+};
+/** Volumen de la música frente a los efectos. */
+const MUSIC_GAIN = 0.6;
 
 export interface ChristmasSound {
   /** Llamar dentro de un clic: crea o reanuda el audio. */
@@ -50,6 +53,14 @@ export const createChristmasSound = (): ChristmasSound => {
   let master: GainNode | null = null;
   let wet: GainNode | null = null;
   let muted = false;
+  let music: AudioBufferSourceNode | null = null;
+  let musicBuffer: Promise<AudioBuffer | null> | null = null;
+  /** Se decodifica apenas hay audio, para que suene a tiempo. */
+  const decodeMusic = (c: Ctx) => {
+    musicBuffer ??= loadMusic().then((bytes) => (bytes ? c.decodeAudioData(bytes.slice(0)) : null)).catch(() => null);
+    return musicBuffer;
+  };
+  void loadMusic();
 
   const ensure = (): Ctx | null => {
     if (ctx) return ctx;
@@ -115,7 +126,9 @@ export const createChristmasSound = (): ChristmasSound => {
   return {
     unlock: () => {
       const c = ensure();
-      if (c && c.state === "suspended") void c.resume().catch(() => undefined);
+      if (!c) return;
+      if (c.state === "suspended") void c.resume().catch(() => undefined);
+      void decodeMusic(c);
     },
     thump: () => {
       if (!ready()) return;
@@ -141,15 +154,20 @@ export const createChristmasSound = (): ChristmasSound => {
       for (let i = 0; i < 10; i++) bell(2400 + Math.random() * 2600, t + 0.25 + Math.random() * 0.7, { gain: 0.035, decay: 0.5, pan: Math.random() * 2 - 1, partials: [[1, 1]] });
     },
     melody: () => {
-      if (!ready()) return;
-      const beat = 0.27;
-      const t0 = ctx!.currentTime + 0.05;
-      let at = t0;
-      JINGLE.forEach(([n, beats]) => {
-        bell(NOTE[n], at, { gain: 0.15, decay: Math.max(0.6, beats * beat * 2.2) });
-        at += beats * beat;
+      const c = ctx;
+      if (!c || music) return;
+      void decodeMusic(c).then((buffer) => {
+        // Si se cerró mientras se preparaba, ya no suena.
+        if (!buffer || ctx !== c || !master || music) return;
+        const src = c.createBufferSource();
+        const g = c.createGain();
+        g.gain.value = MUSIC_GAIN;
+        src.buffer = buffer;
+        src.connect(g);
+        g.connect(master);
+        src.start(c.currentTime + 0.02);
+        music = src;
       });
-      BASS.forEach((n, i) => bell(NOTE[n], t0 + i * 4 * beat, { gain: 0.07, decay: 4 * beat * 1.6, partials: [[1, 1], [2, 0.2]] }));
     },
     sleighBells: (seconds: number) => {
       if (!ready()) return;
@@ -178,10 +196,17 @@ export const createChristmasSound = (): ChristmasSound => {
       if (master && ctx) master.gain.setTargetAtTime(value ? 0 : 0.8, ctx.currentTime, 0.05);
     },
     stop: () => {
-      if (ctx) void ctx.close().catch(() => undefined);
+      // La música se apaga suave en vez de cortarse de golpe.
+      const c = ctx;
+      if (c && master) {
+        master.gain.cancelScheduledValues(c.currentTime);
+        master.gain.setTargetAtTime(0, c.currentTime, 0.12);
+        window.setTimeout(() => void c.close().catch(() => undefined), 600);
+      } else if (c) void c.close().catch(() => undefined);
       ctx = null;
       master = null;
       wet = null;
+      music = null;
     },
   };
 };
