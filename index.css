@@ -249,6 +249,9 @@ body {
   13%, 25% { transform: scaleX(.75); opacity: .6; } 38% { transform: scaleX(.7); opacity: .5; }
 }
 /* Al llegar la noche, la caja se deshace en luz: no queda encima del árbol. */
+/* La invitación a abrir el regalo late suave para que se note. */
+.xi-cta { animation: xi-cta 1.6s ease-in-out infinite; }
+@keyframes xi-cta { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
 .xi-gift-gone { animation: xi-gift-gone .45s ease-in .75s both; }
 @keyframes xi-gift-gone { 35% { opacity: 1; transform: scale(1.08); filter: brightness(1.8); } to { opacity: 0; transform: scale(.2); filter: brightness(2.5); } }
 
@@ -275,6 +278,6 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .xi-title { clip-path: none; }
-  .xi-gift-hop > :nth-child(2), .xi-sleigh, .xi-pop, .xi-bubble, .xi-title-done { animation: none; transition: none; }
+  .xi-gift-hop > :nth-child(2), .xi-sleigh, .xi-pop, .xi-bubble, .xi-title-done, .xi-cta { animation: none; transition: none; }
 }
 
