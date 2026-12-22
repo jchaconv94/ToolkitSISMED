@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fireworksYear, isSeasonOn, limaIsoDate, seasonGreeting, seasonUntil } from "./christmasSeason";
+import { christmasIntroYear, fireworksYear, isSeasonOn, limaIsoDate, seasonGreeting, seasonUntil } from "./christmasSeason";
 
 // Mediodía en Lima (UTC-5) para que la fecha no dependa de la zona del equipo de pruebas.
 const at = (iso: string) => new Date(`${iso}T17:00:00Z`);
@@ -32,6 +32,12 @@ describe("Temporada navideña", () => {
   });
 
   it("fuegos artificiales: del 31 de diciembre al 6 de enero, del año que empieza", () => {
+    expect(christmasIntroYear(at("2026-11-30"))).toBeNull();
+    expect(christmasIntroYear(at("2026-12-01"))).toBe(2026);
+    expect(christmasIntroYear(at("2026-12-30"))).toBe(2026);
+    expect(christmasIntroYear(at("2026-12-31"))).toBeNull();
+    expect(christmasIntroYear(at("2027-01-02"))).toBeNull();
+    expect(christmasIntroYear(at("2027-12-24"))).toBe(2027);
     expect(fireworksYear(at("2026-12-30"))).toBeNull();
     expect(fireworksYear(at("2026-12-31"))).toBe(2027);
     expect(fireworksYear(at("2027-01-01"))).toBe(2027);

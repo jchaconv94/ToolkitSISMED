@@ -216,3 +216,65 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .xmas-bulb { animation: none; }
 }
+
+/* Animación navideña de bienvenida (components/ChristmasIntro.tsx). */
+.xmas-intro-star { opacity: .35; animation: xmas-intro-twinkle 2.6s ease-in-out infinite; }
+@keyframes xmas-intro-twinkle { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+
+/* El trineo cruza el cielo de izquierda a derecha a la altura del título, que se escribe detrás de él. */
+.xi-sleigh { animation: xi-sleigh 5.2s cubic-bezier(.3, .15, .6, .9) both; }
+@keyframes xi-sleigh {
+  0% { transform: translate(-110%, 1.5vh) rotate(-3deg); }
+  50% { transform: translate(48vw, -.5vh) rotate(-4deg); }
+  100% { transform: translate(112vw, -3vh) rotate(-6deg); }
+}
+
+/* Papá Noel y el muñeco llegan en un destello (el muñeco un poco después). */
+.xi-pop { transform-origin: 50% 100%; animation: xi-pop .8s cubic-bezier(.2, 1.4, .4, 1) 1.45s both; }
+.xi-pop-late { animation-delay: 2.05s; }
+@keyframes xi-pop { 0% { opacity: 0; transform: scale(.2); filter: brightness(2.5) blur(6px); } 60% { opacity: 1; filter: none; } 100% { opacity: 1; transform: none; } }
+
+/* La caja salta sola en Inicio (pum, pum, pum) y descansa un momento, hasta que la abren. */
+.xi-gift-hop > :nth-child(2) { transform-origin: 50% 100%; animation: xi-gift-hop 2.2s ease-in-out infinite; }
+.xi-gift-hop .xi-gift-shadow { animation: xi-gift-shadow 2.2s ease-in-out infinite; }
+@keyframes xi-gift-hop {
+  0%, 8% { transform: none; }
+  13% { transform: translateY(-14%) rotate(-5deg) scale(.96, 1.05); } 19% { transform: translateY(0) scale(1.08, .92); }
+  25% { transform: translateY(-18%) rotate(5deg) scale(.96, 1.05); } 31% { transform: translateY(0) scale(1.08, .92); }
+  38% { transform: translateY(-22%) rotate(-4deg) scale(.95, 1.06); } 45% { transform: translateY(0) scale(1.1, .9); }
+  50% { transform: rotate(3deg); } 55% { transform: rotate(-2deg); } 60%, 100% { transform: none; }
+}
+@keyframes xi-gift-shadow {
+  0%, 8%, 19%, 31%, 45%, 100% { transform: scaleX(1); opacity: 1; }
+  13%, 25% { transform: scaleX(.75); opacity: .6; } 38% { transform: scaleX(.7); opacity: .5; }
+}
+/* Al llegar la noche, la caja se deshace en luz: no queda encima del árbol. */
+.xi-gift-gone { animation: xi-gift-gone .4s ease-in both; }
+@keyframes xi-gift-gone { 35% { opacity: 1; transform: scale(1.08); filter: brightness(1.8); } to { opacity: 0; transform: scale(.2); filter: brightness(2.5); } }
+
+/* El globo de «¡Jo, jo, jo!»: aparece y se queda; cada tanto da un saltito, como si lo volviera a decir. */
+.xi-bubble { transform-origin: 80% 100%; animation: xi-bubble-in .5s cubic-bezier(.2, 1.5, .4, 1) 2.15s both, xi-bubble-say 2.4s ease-in-out 3.05s infinite; }
+@keyframes xi-bubble-in { from { opacity: 0; transform: scale(.3) translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes xi-bubble-say { 0%, 70%, 100% { transform: none; } 78% { transform: translateY(-5px) scale(1.06); } 86% { transform: none; } 92% { transform: translateY(-2px) scale(1.02); } }
+
+/* «Feliz Navidad» se escribe detrás del trineo (el recorte lo mueve el código) y después brilla. */
+.xi-title {
+  padding: 0 .3em .08em;
+  font-size: clamp(56px, 14vw, 124px);
+  line-height: 1.12;
+  background: linear-gradient(100deg, #fde68a 0%, #fff7d6 30%, #fbbf24 55%, #fff7d6 75%, #fde68a 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 14px rgba(253, 224, 71, .45)) drop-shadow(0 4px 18px rgba(2, 6, 23, .8));
+  clip-path: inset(-30% 100% -30% -5%);
+}
+.xi-title.xi-title-done { clip-path: none !important; animation: xi-shimmer 4s linear infinite; }
+@keyframes xi-shimmer { to { background-position: -200% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .xi-title { clip-path: none; }
+  .xi-gift-hop > :nth-child(2), .xi-sleigh, .xi-pop, .xi-bubble, .xi-title-done { animation: none; transition: none; }
+}
+

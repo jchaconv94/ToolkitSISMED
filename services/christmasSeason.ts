@@ -11,6 +11,7 @@
 import { callSendKeysRpc } from "./sendKeys";
 
 const SQL = "SUPABASE_TEMPORADA_NAVIDENA.sql";
+const INTRO_SQL = "SUPABASE_TEMPORADA_NAVIDENA_ANIMACION.sql";
 const CACHE_KEY = "aura_christmas_season";
 
 export interface SeasonSetting {
@@ -56,6 +57,18 @@ export const fireworksYear = (date: Date = new Date()): number | null => {
   if (md === "12-31") return year + 1;
   if (md <= "01-06") return year;
   return null;
+};
+
+/**
+ * Animación navideña de bienvenida (pedido del usuario del 2026-12-22): una sola vez por usuario y
+ * por Navidad, guardado en Supabase (`SUPABASE_TEMPORADA_NAVIDENA_ANIMACION.sql`) para que no
+ * vuelva a salir en otra PC o en el celular. Sale en diciembre hasta el 30: desde el 31 le toca a
+ * la bienvenida de Año Nuevo. Fuera de esas fechas, `null`.
+ */
+export const christmasIntroYear = (date: Date = new Date()): number | null => {
+  const today = limaIsoDate(date);
+  const md = today.slice(5);
+  return md >= "12-01" && md <= "12-30" ? Number(today.slice(0, 4)) : null;
 };
 
 const fireworksKey = (username: string, year: number) => `aura_fireworks_${username.toLowerCase()}_${year}`;
@@ -106,6 +119,21 @@ export const seasonApi = {
   /** Al iniciar sesión: si no se puede leer (sin internet, sin el SQL), se queda con lo último leído. */
   refresh: async () => {
     try { seasonStore.set(await seasonApi.get()); } catch { /* se queda con la copia */ }
+  },
+  /**
+   * ¿Ya vio este año la animación de bienvenida? Sin internet o sin el SQL, `true`: mejor no
+   * mostrarla que mostrarla en cada ingreso.
+   */
+  introSeen: async (year: number): Promise<boolean> => {
+    try {
+      return (await callSendKeysRpc<boolean>("app_season_intro_seen", { p_year: year }, INTRO_SQL)) !== false;
+    } catch {
+      return true;
+    }
+  },
+  /** La marca como vista (al abrirse la caja: si el usuario sale de Inicio antes, la verá la próxima vez). */
+  markIntroSeen: async (year: number): Promise<void> => {
+    try { await callSendKeysRpc<boolean>("app_season_intro_claim", { p_year: year }, INTRO_SQL); } catch { /* se intentará la próxima vez */ }
   },
   save: async (enabled: boolean): Promise<SeasonSetting> => {
     const until = enabled ? seasonUntil() : null;

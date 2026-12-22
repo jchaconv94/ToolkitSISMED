@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { PartyPopper, Snowflake } from "lucide-react";
+import { Gift, PartyPopper, Snowflake } from "lucide-react";
 import { createPortal } from "react-dom";
 import { fireworksSeen, fireworksYear, isSeasonOn, markFireworksSeen, seasonStore } from "../services/christmasSeason";
 import { useIsDesktop } from "./ui/useIsDesktop";
+import { MODULE_FOOTER_SLOT_ID } from "./ui/ModuleHeaderSlot";
+import { useAuth } from "../contexts/AuthContext";
 
 /**
  * Adornos de la temporada navideña (2026-12-22, pedido del usuario: «algo que pueda activar y
@@ -30,12 +32,47 @@ const useReducedMotion = () => {
   return reduced;
 };
 
+/**
+ * Nieve pausada (pedido del usuario: «si algunos no quieren la nieve, lo pueden pausar»).
+ * Se recuerda por usuario en este equipo; en el inicio de sesión, sin usuario, siempre nieva.
+ */
+const snowKey = (username: string) => `xmas_snow_paused:${username}`;
+const snowListeners = new Set<() => void>();
+const readSnowPaused = (username: string) => {
+  if (!username) return false;
+  try { return localStorage.getItem(snowKey(username)) === "1"; } catch { return false; }
+};
+const setSnowPaused = (username: string, paused: boolean) => {
+  try {
+    if (paused) localStorage.setItem(snowKey(username), "1");
+    else localStorage.removeItem(snowKey(username));
+  } catch { /* sin almacenamiento, vale solo mientras la página siga abierta */ }
+  memorySnow.set(username, paused);
+  snowListeners.forEach((fn) => fn());
+};
+/** Respaldo si el navegador no deja guardar. */
+const memorySnow = new Map<string, boolean>();
+const subscribeSnow = (fn: () => void) => { snowListeners.add(fn); return () => { snowListeners.delete(fn); }; };
+const useSnowPaused = (username: string) =>
+  useSyncExternalStore(subscribeSnow, () => memorySnow.get(username) ?? readSnowPaused(username), () => false);
+
+/** Volver a ver la animación navideña de bienvenida (`ChristmasIntro` escucha este aviso). */
+const replayListeners = new Set<() => void>();
+let replayCount = 0;
+export const introReplay = {
+  subscribe: (fn: () => void) => { replayListeners.add(fn); return () => { replayListeners.delete(fn); }; },
+  get: () => replayCount,
+  request: () => { replayCount += 1; replayListeners.forEach((fn) => fn()); },
+};
+
 /** Copos que caen despacio por toda la pantalla. Menos en el celular; ninguno si el equipo pide menos movimiento. */
 export const ChristmasSnow: React.FC = () => {
   const on = useChristmas();
   const isDesktop = useIsDesktop();
   const reduced = useReducedMotion();
-  if (!on || reduced) return null;
+  const { user } = useAuth();
+  const paused = useSnowPaused(user?.username || "");
+  if (!on || reduced || paused) return null;
   const count = isDesktop ? 56 : 22;
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-[900] overflow-hidden">
@@ -340,6 +377,68 @@ export const NewYearFireworks: React.FC<{ username: string; firstName: string }>
           ¡Gracias!
         </button>
       </div>
+    </div>,
+    document.body,
+  );
+};
+
+/** Alto del pie de la app (barras como «Cambios sin guardar»), para no tapar sus botones. */
+const useFooterHeight = () => {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    const el = document.getElementById(MODULE_FOOTER_SLOT_ID);
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setHeight(el.offsetHeight));
+    ro.observe(el);
+    setHeight(el.offsetHeight);
+    return () => ro.disconnect();
+  }, []);
+  return height;
+};
+
+/**
+ * Botones flotantes de la temporada (pedido del usuario, 2026-12-22): volver a ver la animación
+ * navideña y pausar la nieve. Solo con la temporada encendida. En escritorio van abajo a la
+ * derecha y en el celular abajo a la izquierda, sobre la barra de secciones (a la derecha va el
+ * botón principal de cada módulo); suben si el módulo muestra una barra en el pie.
+ */
+export const ChristmasControls: React.FC = () => {
+  const on = useChristmas();
+  const isDesktop = useIsDesktop();
+  const { user } = useAuth();
+  const username = user?.username || "";
+  const paused = useSnowPaused(username);
+  const footer = useFooterHeight();
+  if (!on || !username) return null;
+  const bottom = isDesktop ? `calc(1.5rem + ${footer}px)` : `calc(5.25rem + ${footer}px + env(safe-area-inset-bottom))`;
+  const buttons = [
+    { key: "intro", label: "Ver la animación navideña", icon: <Gift className="h-5 w-5" />, onClick: introReplay.request, active: false },
+    { key: "snow", label: paused ? "Reanudar la nieve" : "Pausar la nieve", icon: <Snowflake className="h-5 w-5" />, onClick: () => setSnowPaused(username, !paused), active: paused },
+  ];
+  return createPortal(
+    <div className={`fixed z-[950] flex flex-col gap-2.5 ${isDesktop ? "right-6 items-end" : "left-4 items-start"}`} style={{ bottom }}>
+      {buttons.map((b) => (
+        <button
+          key={b.key}
+          type="button"
+          onClick={b.onClick}
+          aria-label={b.label}
+          aria-pressed={b.key === "snow" ? paused : undefined}
+          title={b.label}
+          className={`group relative grid h-11 w-11 place-items-center rounded-full shadow-lg ring-1 transition active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-500/40 ${
+            b.active ? "bg-slate-100 text-slate-400 ring-slate-200 hover:text-slate-600" : "bg-white text-rose-600 ring-rose-100 hover:bg-rose-50"
+          }`}
+        >
+          {b.icon}
+          {/* Tachado cuando la nieve está pausada. */}
+          {b.active && <span aria-hidden="true" className="absolute h-0.5 w-6 rotate-45 rounded-full bg-slate-400" />}
+          {isDesktop && (
+            <span aria-hidden="true" className="pointer-events-none absolute right-full mr-2.5 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+              {b.label}
+            </span>
+          )}
+        </button>
+      ))}
     </div>,
     document.body,
   );
