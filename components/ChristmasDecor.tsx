@@ -329,7 +329,7 @@ export const NewYearFireworks: React.FC<{ username: string; firstName: string }>
         </h2>
         <p className="mt-4 text-[20px] font-black leading-snug sm:text-[22px]">¡Feliz Año Nuevo{firstName ? `, ${firstName}` : ""}!</p>
         <p className="mx-auto mt-3 max-w-sm text-[14.5px] leading-relaxed text-slate-200">
-          Gracias por su trabajo de cada día. Que este {year} llegue con salud, unión y muchos logros para usted, su familia y su equipo.
+          Gracias por su trabajo de cada día. Que este {year} llegue con salud, unión y muchos logros para usted.
         </p>
         <button
           ref={buttonRef}
