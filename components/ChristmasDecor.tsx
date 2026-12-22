@@ -1,6 +1,6 @@
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Snowflake } from "lucide-react";
-import { isSeasonOn, seasonStore } from "../services/christmasSeason";
+import { fireworksSeen, fireworksYear, isSeasonOn, markFireworksSeen, seasonStore } from "../services/christmasSeason";
 import { useIsDesktop } from "./ui/useIsDesktop";
 
 /**
@@ -117,4 +117,113 @@ export const WithSantaHat: React.FC<{ size: number; children: React.ReactNode }>
       )}
     </span>
   );
+};
+
+const FIREWORK_COLORS = ["#ef4444", "#f59e0b", "#facc15", "#22c55e", "#38bdf8", "#a855f7", "#ec4899", "#14b8a6"];
+/** Cuándo sale cada cohete (segundos desde el inicio). */
+const LAUNCHES = [0, 0.45, 0.9, 1.3, 1.75, 2.2, 2.6, 3.1, 3.5];
+const FIREWORKS_SECONDS = 6;
+
+type Particle = { x: number; y: number; vx: number; vy: number; life: number; color: string };
+type Rocket = { x: number; y: number; vy: number; targetY: number; color: string; done: boolean };
+
+/**
+ * Fuegos artificiales de Año Nuevo en Inicio (pedido del usuario del 2026-12-22): unos segundos,
+ * la primera vez que cada usuario entra desde el 31 de diciembre hasta que acaba la temporada, para
+ * que no se los pierda quien entra recién el 2 o el 5. Se recuerda en este equipo que ya los vio.
+ * No tapan nada (`pointer-events: none`) y no salen si el equipo pide menos movimiento.
+ */
+export const NewYearFireworks: React.FC<{ username: string }> = ({ username }) => {
+  const on = useChristmas();
+  const reduced = useReducedMotion();
+  const year = fireworksYear();
+  const [show, setShow] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    if (!on || reduced || !year || !username || fireworksSeen(username, year)) return;
+    markFireworksSeen(username, year);
+    setShow(true);
+  }, [on, reduced, year, username]);
+
+  useEffect(() => {
+    if (!show) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) { setShow(false); return; }
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const resize = () => {
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    const w = () => window.innerWidth, h = () => window.innerHeight;
+    const scale = Math.min(1, w() / 900) * 0.6 + 0.4; // más pequeños en el celular
+    const rockets: Rocket[] = [];
+    const particles: Particle[] = [];
+    let launched = 0;
+    const start = performance.now();
+    let frame = 0;
+    const burst = (r: Rocket) => {
+      const count = Math.round(70 * scale);
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + Math.random() * 0.2;
+        const speed = (1.6 + Math.random() * 2.8) * scale;
+        const color = Math.random() < 0.7 ? r.color : FIREWORK_COLORS[Math.floor(Math.random() * FIREWORK_COLORS.length)];
+        particles.push({ x: r.x, y: r.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: 1, color });
+      }
+    };
+    const tick = (now: number) => {
+      const t = (now - start) / 1000;
+      while (launched < LAUNCHES.length && t >= LAUNCHES[launched]) {
+        rockets.push({
+          x: w() * (0.15 + Math.random() * 0.7),
+          y: h(),
+          vy: -(9 + Math.random() * 3) * (h() / 800),
+          targetY: h() * (0.15 + Math.random() * 0.3),
+          color: FIREWORK_COLORS[launched % FIREWORK_COLORS.length],
+          done: false,
+        });
+        launched++;
+      }
+      ctx.clearRect(0, 0, w(), h());
+      for (const r of rockets) {
+        if (r.done) continue;
+        r.y += r.vy;
+        r.vy *= 0.985;
+        ctx.fillStyle = r.color;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        if (r.y <= r.targetY || r.vy > -1.5) { r.done = true; burst(r); }
+      }
+      for (const p of particles) {
+        if (p.life <= 0) continue;
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vx *= 0.985;
+        p.vy = p.vy * 0.985 + 0.045;
+        p.life -= 0.011;
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 2 * scale + 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      const alive = rockets.some((r) => !r.done) || particles.some((p) => p.life > 0);
+      if (t < FIREWORKS_SECONDS || alive) frame = requestAnimationFrame(tick);
+      else setShow(false);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", resize);
+    };
+  }, [show]);
+
+  if (!show) return null;
+  return <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none fixed inset-0 z-[950] h-full w-full" />;
 };

@@ -44,6 +44,31 @@ export const seasonGreeting = (date: Date = new Date()): string => {
   return md >= "12-26" || md <= "01-06" ? "¡Feliz Año Nuevo" : "¡Feliz Navidad";
 };
 
+/**
+ * Año nuevo de los fuegos artificiales (pedido del usuario del 2026-12-22): desde el 31 de
+ * diciembre hasta el 6 de enero se muestran la primera vez que cada usuario entra, para que no se
+ * los pierda quien entra recién el 2 o el 5. Fuera de esas fechas, `null`.
+ */
+export const fireworksYear = (date: Date = new Date()): number | null => {
+  const today = limaIsoDate(date);
+  const year = Number(today.slice(0, 4));
+  const md = today.slice(5);
+  if (md === "12-31") return year + 1;
+  if (md <= "01-06") return year;
+  return null;
+};
+
+const fireworksKey = (username: string, year: number) => `aura_fireworks_${username.toLowerCase()}_${year}`;
+
+/** ¿Ya los vio este usuario en este equipo? Si no se puede leer el almacenamiento, se dan por vistos. */
+export const fireworksSeen = (username: string, year: number): boolean => {
+  try { return localStorage.getItem(fireworksKey(username, year)) === "1"; } catch { return true; }
+};
+
+export const markFireworksSeen = (username: string, year: number) => {
+  try { localStorage.setItem(fireworksKey(username, year), "1"); } catch { /* sin almacenamiento */ }
+};
+
 /* ------------------------------------------------------------ Lo leído, para toda la app */
 
 const readCache = (): SeasonSetting => {
