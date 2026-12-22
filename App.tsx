@@ -42,7 +42,9 @@ import { useOnline } from './components/ui/useOnline';
 import { isOnline } from './services/connectivity';
 import { warmOfflineCopies } from './services/offlineWarmup';
 import { BrandBootScreen, BrandLogo } from './components/ui/BrandLogo';
-import { ChristmasGarland, ChristmasSnow, WithSantaHat } from './components/ChristmasDecor';
+import { ChristmasControls, ChristmasGarland, ChristmasSnow, WithSantaHat } from './components/ChristmasDecor';
+import { ChristmasIntro } from './components/ChristmasIntro';
+import { userFirstName } from './services/sessionDisplay';
 import { seasonApi } from './services/christmasSeason';
 import { UserProfile } from './components/UserProfile';
 import { showWelcomeToast } from './components/WelcomeToast';
@@ -305,6 +307,8 @@ const AuthenticatedApp: React.FC = () => {
             )}
 
             <ChristmasSnow />
+            <ChristmasControls />
+            <ChristmasIntro username={user?.username || ''} firstName={userFirstName(user)} auto={currentView === 'HOME'} />
             <div className="flex-1 flex flex-col h-[100dvh] overflow-hidden relative">
                 {/* Cabecera: miga de pan, acciones del módulo y el usuario */}
                 <header className="sticky top-0 z-[1000] flex h-14 shrink-0 items-center gap-x-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur-sm sm:px-6 md:h-16 lg:px-8">

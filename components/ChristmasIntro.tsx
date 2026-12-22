@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Volume2, VolumeX } from "lucide-react";
 import { christmasIntroYear, seasonApi } from "../services/christmasSeason";
 import { isOnline } from "../services/connectivity";
-import { useChristmas } from "./ChristmasDecor";
+import { introReplay, useChristmas } from "./ChristmasDecor";
 import { createChristmasSound, type ChristmasSound } from "./christmasSound";
 
 /**
@@ -251,7 +251,11 @@ const pine = (x: number, base: number, h: number) =>
 type Phase = 0 | 1 | 2 | 3 | 4;
 const LAST: Phase = 4;
 
-export const ChristmasIntro: React.FC<{ username: string; firstName: string }> = ({ username, firstName }) => {
+/**
+ * `auto`: sale sola (en Inicio) si este usuario no la vio esta Navidad. Con el botón flotante
+ * «Ver la animación navideña» (`ChristmasControls`) sale otra vez en cualquier pantalla.
+ */
+export const ChristmasIntro: React.FC<{ username: string; firstName: string; auto: boolean }> = ({ username, firstName, auto }) => {
   const on = useChristmas();
   const still = useReducedMotion();
   const year = christmasIntroYear();
@@ -277,23 +281,43 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string }> =
   const engine = useRef<ReturnType<typeof sparkEngine> | null>(null);
   const sound = useRef<ChristmasSound | null>(null);
 
+  /** Empieza desde la caja, con todo en su lugar inicial. */
+  const start = useCallback((loaded: Cast) => {
+    shown.current = true;
+    setCast(loaded);
+    setLidUp(false);
+    setTreeOn(false);
+    setMuted(false);
+    setPhase(still ? LAST : 0);
+    setOpen(true);
+  }, [still]);
+
   useEffect(() => {
     // Sin marca de «ya pregunté»: si la pantalla se vuelve a dibujar a mitad de la consulta, la
     // consulta anterior se descarta y esta la repite (preguntar no marca nada).
-    if (!on || !year || !username || open || shown.current || !isOnline()) return;
+    if (!auto || !on || !year || !username || open || shown.current || !isOnline()) return;
     let alive = true;
     (async () => {
       if ((await seasonApi.introSeen(year)) || !alive) return;
       let loaded: Cast;
       try { loaded = await loadCast(); } catch { return; }
       if (!alive) return;
-      shown.current = true;
-      setCast(loaded);
-      setPhase(still ? LAST : 0);
-      setOpen(true);
+      start(loaded);
     })();
     return () => { alive = false; };
-  }, [on, year, username, still, open]);
+  }, [auto, on, year, username, still, open, start]);
+
+  // Volver a verla con el botón flotante, desde el principio (la caja que salta).
+  const replay = useSyncExternalStore(introReplay.subscribe, introReplay.get, introReplay.get);
+  const lastReplay = useRef(replay);
+  useEffect(() => {
+    if (replay === lastReplay.current) return;
+    lastReplay.current = replay;
+    if (!on || open) return;
+    let alive = true;
+    loadCast().then((loaded) => { if (alive) start(loaded); }, () => { /* sin la animación, no sale */ });
+    return () => { alive = false; };
+  }, [replay, on, open, start]);
 
   const close = useCallback(() => setOpen(false), []);
   /** Abrir la caja. Con el clic el navegador ya deja sonar; si se abre sola, se intenta igual. */
