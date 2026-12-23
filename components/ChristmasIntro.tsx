@@ -526,8 +526,10 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
 
         {/* Personajes en la nieve. */}
         <div aria-hidden="true" className="absolute inset-x-0 bottom-[11vh] flex items-end justify-center gap-[1vw] px-2">
-          <div ref={snowmanRef} className={still ? "" : cast3 ? "xi-pop xi-pop-late" : "opacity-0"}>
-            <Character cast={cast} data={cast.snowman} viewBox={SNOWMAN_BOX} play={cast3} still={still} loop={SNOWMAN_LOOP} stopAt={SNOWMAN_LOOP[0]} className="-mr-[2vw] h-[34vw] w-[30vw] max-h-[320px] max-w-[280px] md:mr-0 md:h-[30vh] md:w-[26vh]" />
+          <div ref={snowmanRef} className={`relative -mr-[2vw] md:mr-0 ${still ? "" : cast3 ? "xi-pop xi-pop-late" : "opacity-0"}`}>
+            {/* Su sombra en la nieve, del mismo color y forma que la de Papá Noel (pedido del usuario). */}
+            <span aria-hidden="true" className="absolute bottom-[-3%] left-[28.5%] h-[8.8%] w-[60%] rounded-[50%] bg-[#7599af]" />
+            <Character cast={cast} data={cast.snowman} viewBox={SNOWMAN_BOX} play={cast3} still={still} loop={SNOWMAN_LOOP} stopAt={SNOWMAN_LOOP[0]} className="relative h-[34vw] w-[30vw] max-h-[320px] max-w-[280px] md:h-[30vh] md:w-[26vh]" />
           </div>
           <div ref={treeRef} className={night ? "" : "opacity-0"}>
             <Character cast={cast} data={cast.tree} viewBox={TREE_BOX} play={still || treeOn} still={still} intro={TREE_BUILD} loop={TREE_LOOP} stillAt={TREE_BUILD[1]} className="h-[58vw] w-[49vw] max-h-[520px] max-w-[440px] md:h-[50vh] md:w-[42vh]" />
@@ -581,16 +583,23 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
             <p className="mx-auto mt-3 max-w-md text-[15px] leading-relaxed text-slate-100 [text-shadow:0_2px_12px_rgba(2,6,23,0.9)] sm:text-[16px]">
               Gracias por su trabajo de cada día. Que esta Navidad llegue con paz, salud y alegría para usted.
             </p>
-            <button
-              ref={buttonRef}
-              type="button"
-              onClick={close}
-              tabIndex={phase >= LAST ? 0 : -1}
-              className="mt-6 inline-flex h-11 items-center justify-center rounded-full bg-teal-600 px-9 text-sm font-bold text-white shadow-[0_8px_30px_rgba(20,184,166,0.45)] transition-colors hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-300/50"
-            >
-              ¡Gracias!
-            </button>
           </div>
+        </div>
+
+        {/* «¡Gracias!» va abajo, sobre la nieve: debajo del mensaje tapaba la estrella del árbol. */}
+        <div
+          className={`absolute inset-x-0 flex justify-center transition-all duration-700 ${phase >= LAST ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-3 opacity-0"}`}
+          style={{ bottom: "calc(3vh + env(safe-area-inset-bottom))" }}
+        >
+          <button
+            ref={buttonRef}
+            type="button"
+            onClick={close}
+            tabIndex={phase >= LAST ? 0 : -1}
+            className="inline-flex h-11 items-center justify-center rounded-full bg-teal-600 px-9 text-sm font-bold text-white shadow-[0_8px_30px_rgba(20,184,166,0.45)] transition-colors hover:bg-teal-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-teal-300/50"
+          >
+            ¡Gracias!
+          </button>
         </div>
 
         {/* Sonido. */}
