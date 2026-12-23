@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { Hand, MousePointerClick, Volume2, VolumeX } from "lucide-react";
+import { Hand, MousePointerClick, Volume2, VolumeX, X } from "lucide-react";
 import { christmasIntroYear, seasonApi } from "../services/christmasSeason";
 import { isOnline } from "../services/connectivity";
 import { introReplay, useChristmas } from "./ChristmasDecor";
@@ -14,7 +14,7 @@ import { createChristmasSound, type ChristmasSound } from "./christmasSound";
  *      no deja tocar nada más de la página y la caja solo se abre con el clic: el navegador solo
  *      deja sonar la música después de un clic, y si se podía seguir usando la página, nadie la
  *      abría (pedido del usuario: «yo les conozco a los usuarios como son»). Abierta, se puede
- *      cerrar con «Saltar» o Esc. Antes se abría sola a los 7 s.
+ *      cerrar con la X de arriba a la derecha o Esc. Antes se abría sola a los 7 s.
  *   2. Al abrirse, la noche nevada sale de la caja y cubre la pantalla: el arbolito se arma solo
  *      (la animación que más le gustó al usuario), llega Papá Noel con su arbolito en la mano y dice
  *      «¡Jo, jo, jo!», y aparece el muñeco de nieve saludando (entero: armándose por partes no le
@@ -525,8 +525,9 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
         )}
 
         {/* Personajes en la nieve. */}
-        <div aria-hidden="true" className="absolute inset-x-0 bottom-[11vh] flex items-end justify-center gap-[1vw] px-2">
-          <div ref={snowmanRef} className={`relative -mr-[2vw] md:mr-0 ${still ? "" : cast3 ? "xi-pop xi-pop-late" : "opacity-0"}`}>
+        {/* El árbol va al centro exacto de la pantalla, alineado con el título y «¡Gracias!» (pedido del usuario). */}
+        <div aria-hidden="true" className="absolute inset-x-0 bottom-[11vh] grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-[1vw] px-2">
+          <div ref={snowmanRef} className={`relative justify-self-end -mr-[2vw] md:mr-0 ${still ? "" : cast3 ? "xi-pop xi-pop-late" : "opacity-0"}`}>
             {/* Su sombra en la nieve, del mismo color y forma que la de Papá Noel (pedido del usuario). */}
             <span aria-hidden="true" className="absolute bottom-[-3%] left-[28.5%] h-[8.8%] w-[60%] rounded-[50%] bg-[#7599af]" />
             <Character cast={cast} data={cast.snowman} viewBox={SNOWMAN_BOX} play={cast3} still={still} loop={SNOWMAN_LOOP} stopAt={SNOWMAN_LOOP[0]} className="relative h-[34vw] w-[30vw] max-h-[320px] max-w-[280px] md:h-[30vh] md:w-[26vh]" />
@@ -534,7 +535,7 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
           <div ref={treeRef} className={night ? "" : "opacity-0"}>
             <Character cast={cast} data={cast.tree} viewBox={TREE_BOX} play={still || treeOn} still={still} intro={TREE_BUILD} loop={TREE_LOOP} stillAt={TREE_BUILD[1]} className="h-[58vw] w-[49vw] max-h-[520px] max-w-[440px] md:h-[50vh] md:w-[42vh]" />
           </div>
-          <div ref={santaRef} className={`relative ${still ? "" : cast3 ? "xi-pop" : "opacity-0"}`}>
+          <div ref={santaRef} className={`relative justify-self-start ${still ? "" : cast3 ? "xi-pop" : "opacity-0"}`}>
             <Character cast={cast} data={cast.santa} viewBox={SANTA_BOX} play={cast3} still={still} className="-ml-[2vw] h-[34vw] w-[34vw] max-h-[380px] max-w-[380px] md:ml-0 md:h-[35vh] md:w-[35vh]" />
             {cast3 && (
               <span className="xi-bubble absolute -top-[6%] left-[-6%] whitespace-nowrap rounded-2xl bg-white px-3 py-1.5 text-[15px] font-black text-rose-600 shadow-lg sm:text-[17px]">
@@ -615,10 +616,16 @@ export const ChristmasIntro: React.FC<{ username: string; firstName: string; aut
           </button>
         )}
 
-        {/* Saltar, hasta que aparece el mensaje. */}
-        {phase >= 2 && phase < LAST && (
-          <button type="button" onClick={close} className="absolute right-4 top-4 z-10 h-10 rounded-xl bg-white/10 px-4 text-sm font-bold text-white ring-1 ring-white/25 backdrop-blur transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/40">
-            Saltar
+        {/* Cerrar (pedido del usuario: una X arriba a la derecha), desde que se abre la caja. */}
+        {phase >= 2 && (
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Cerrar"
+            title="Cerrar"
+            className="absolute right-4 top-4 z-10 grid h-10 w-10 place-items-center rounded-xl bg-white/10 text-white ring-1 ring-white/25 backdrop-blur transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/40"
+          >
+            <X className="h-5 w-5" />
           </button>
         )}
       </div>
